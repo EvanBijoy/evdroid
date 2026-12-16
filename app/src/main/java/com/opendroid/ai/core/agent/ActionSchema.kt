@@ -241,6 +241,13 @@ object ActionSchema {
             category = ActionCategory.SYSTEM
         ),
         ActionDefinition(
+            name = "GET_SCREEN_TIME",
+            description = "Gets today's screen time and top app usage summary via Digital Wellbeing / UsageStats",
+            params = emptyList(),
+            examples = listOf("screen time", "digital wellbeing", "app usage today"),
+            category = ActionCategory.SYSTEM
+        ),
+        ActionDefinition(
             name = "SET_RINGER_MODE",
             description = "Sets ringer mode",
             params = listOf(ParamDefinition("mode", ParamType.ENUM, true, "Ringer mode", listOf("normal", "vibrate", "silent"))),

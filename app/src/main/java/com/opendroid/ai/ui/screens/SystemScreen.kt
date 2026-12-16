@@ -71,6 +71,7 @@ fun SystemScreen(
     var notificationOk by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
     var batteryOk by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var usageAccessOk by remember { mutableStateOf(com.opendroid.ai.core.agent.UsageStatsHelper.hasUsageAccess(context)) }
 
     // Persisted lightweight preferences in SharedPreferences for routing overrides & UPI guardrail
     val prefs = remember { context.getSharedPreferences("opendroid_system_prefs", Context.MODE_PRIVATE) }
@@ -82,6 +83,9 @@ fun SystemScreen(
     }
     var voiceMuted by remember {
         mutableStateOf(prefs.getBoolean(TextToSpeechEngine.KEY_VOICE_MUTED, false))
+    }
+    var focusBouncerEnabled by remember {
+        mutableStateOf(prefs.getBoolean(com.opendroid.ai.core.agent.FocusGuard.PREF_FOCUS_BOUNCER_ENABLED, true))
     }
     val auditionTts = remember(context) {
         TextToSpeechEngine(context, viewModel.settingsRepository)
@@ -108,6 +112,7 @@ fun SystemScreen(
                 notificationOk = isNotificationListenerEnabled(context)
                 batteryOk = isIgnoringBatteryOptimizations(context)
                 overlayOk = Settings.canDrawOverlays(context)
+                usageAccessOk = com.opendroid.ai.core.agent.UsageStatsHelper.hasUsageAccess(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -192,6 +197,16 @@ fun SystemScreen(
                                 context.startActivity(intent)
                             }
                         )
+                        HairlineDivider()
+                        StatusRow(
+                            title = "Usage Access (Digital Wellbeing)",
+                            subtitle = "On-demand screen time summary",
+                            badgeText = if (usageAccessOk) "Granted" else "Grant",
+                            tone = if (usageAccessOk) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            }
+                        )
                     }
                 }
             }
@@ -222,6 +237,19 @@ fun SystemScreen(
                             onCheckedChange = {
                                 upiGuardrailEnabled = it
                                 prefs.edit().putBoolean("upi_guardrail_enabled", it).apply()
+                            }
+                        )
+                        HairlineDivider()
+                        ToggleRow(
+                            title = "Focus Bouncer (15m)",
+                            subtitle = "Zero-polling nudge after 15m scrolling feeds",
+                            checked = focusBouncerEnabled,
+                            onCheckedChange = {
+                                focusBouncerEnabled = it
+                                prefs.edit().putBoolean(
+                                    com.opendroid.ai.core.agent.FocusGuard.PREF_FOCUS_BOUNCER_ENABLED,
+                                    it
+                                ).apply()
                             }
                         )
                         HairlineDivider()

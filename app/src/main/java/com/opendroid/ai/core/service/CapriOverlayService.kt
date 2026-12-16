@@ -69,6 +69,8 @@ import com.opendroid.ai.data.models.LLMConfig
 import com.opendroid.ai.data.repository.ConversationRepository
 import com.opendroid.ai.data.repository.SettingsRepository
 import com.opendroid.ai.ui.components.CapriCharacterRig
+import com.opendroid.ai.ui.components.CapriEventAuraOverlay
+import com.opendroid.ai.ui.components.CapriEventStyle
 import com.opendroid.ai.ui.components.CapriPixelBlockTransition
 import com.opendroid.ai.ui.components.CapriSpriteState
 import com.opendroid.ai.ui.theme.AppTheme
@@ -104,6 +106,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var pendingCloseRunnable: Runnable? = null
     private var hudVisible by mutableStateOf(false)
     private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
+    private var nudgeText by mutableStateOf<String?>(null)
+    private var eventStyle by mutableStateOf(CapriEventStyle.NONE)
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
     private var autoListenCounter by mutableIntStateOf(0)
 
@@ -147,9 +151,50 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             ACTION_HIDE -> {
                 dismissWithAnimation()
             }
+            ACTION_FOCUS_NUDGE -> {
+                pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingCloseRunnable = null
+                launchMode = CapriOverlayActivity.MODE_HUD
+                eventStyle = CapriEventStyle.FOCUS
+                val nudge = intent.getStringExtra(EXTRA_NUDGE_TEXT)
+                    ?: "You've been scrolling for a bit, runner. Want to wrap up?"
+                nudgeText = nudge
+                if (overlayView == null) {
+                    hudOpenedAtMs = System.currentTimeMillis()
+                    showOverlay()
+                    sfx?.play(CapriSfx.OPEN)
+                } else {
+                    hudVisible = true
+                }
+                ttsEngine?.speak(nudge)
+            }
+            ACTION_SYSTEM_EVENT -> {
+                pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingCloseRunnable = null
+                launchMode = CapriOverlayActivity.MODE_HUD
+                val styleName = intent.getStringExtra(EXTRA_EVENT_STYLE) ?: CapriEventStyle.NONE.name
+                eventStyle = runCatching { CapriEventStyle.valueOf(styleName) }.getOrDefault(CapriEventStyle.NONE)
+                val msg = intent.getStringExtra(EXTRA_NUDGE_TEXT) ?: "System status update, runner."
+                nudgeText = msg
+                if (overlayView == null) {
+                    hudOpenedAtMs = System.currentTimeMillis()
+                    showOverlay()
+                } else {
+                    hudVisible = true
+                }
+                val cue = when (eventStyle) {
+                    CapriEventStyle.CHARGING -> CapriSfx.SWITCH_ON
+                    CapriEventStyle.BATTERY_LOW, CapriEventStyle.THERMAL -> CapriSfx.DENIED
+                    else -> CapriSfx.OPEN
+                }
+                sfx?.play(cue)
+                ttsEngine?.speak(msg)
+            }
             else -> {
                 pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingCloseRunnable = null
+                nudgeText = null
+                eventStyle = CapriEventStyle.NONE
                 launchMode = intent?.getStringExtra(CapriOverlayActivity.EXTRA_MODE)
                     ?: CapriOverlayActivity.MODE_HUD
                 if (overlayView == null) {
@@ -303,6 +348,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     messages = messages,
                                     agentState = agentState,
                                     autoListenTrigger = autoListenCounter,
+                                    initialStatusText = nudgeText,
+                                    eventStyle = eventStyle,
                                     onSend = { query ->
                                         sfx?.play(CapriSfx.PRESS)
                                         setOverlayFocusable(false)
@@ -371,5 +418,9 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     companion object {
         const val ACTION_SHOW = "com.opendroid.aiagent.ACTION_CAPRI_OVERLAY_SHOW"
         const val ACTION_HIDE = "com.opendroid.aiagent.ACTION_CAPRI_OVERLAY_HIDE"
+        const val ACTION_FOCUS_NUDGE = "com.opendroid.aiagent.ACTION_CAPRI_FOCUS_NUDGE"
+        const val ACTION_SYSTEM_EVENT = "com.opendroid.aiagent.ACTION_CAPRI_SYSTEM_EVENT"
+        const val EXTRA_EVENT_STYLE = "extra_event_style"
+        const val EXTRA_NUDGE_TEXT = "extra_nudge_text"
     }
 }

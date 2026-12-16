@@ -93,6 +93,8 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var systemEvents: com.opendroid.ai.core.service.CapriSystemEvents? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -108,6 +110,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
             addAction(Intent.ACTION_USER_PRESENT)
         }
         registerReceiver(screenStateReceiver, filter)
+        systemEvents = com.opendroid.ai.core.service.CapriSystemEvents(this).also { it.register() }
 
         serviceScope.launch {
             settingsRepository.llmConfig
@@ -127,10 +130,18 @@ class OpenDroidAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString()
-            if (!pkg.isNullOrBlank() && pkg != packageName) {
-                habitRoutineEngine.get().recordAppOpen(pkg)
+        val pkg = event.packageName?.toString() ?: return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (pkg.isNotBlank() && pkg != packageName) {
+                    habitRoutineEngine.get().recordAppOpen(pkg)
+                    com.opendroid.ai.core.agent.FocusGuard.onWindowChanged(pkg)
+                }
+            }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                if (pkg.isNotBlank() && pkg != packageName) {
+                    com.opendroid.ai.core.agent.FocusGuard.onScrollEvent(this, pkg)
+                }
             }
         }
     }
@@ -146,6 +157,8 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             // Receiver may not have been registered
         }
+        systemEvents?.unregister()
+        systemEvents = null
         serviceScope.cancel()
         removeFloatingButton()
         instance = null

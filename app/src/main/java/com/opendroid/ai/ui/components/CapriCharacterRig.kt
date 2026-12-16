@@ -406,3 +406,108 @@ fun CapriPixelBlockTransition(
         }
     }
 }
+
+enum class CapriEventStyle {
+    NONE,
+    FOCUS,
+    CHARGING,
+    BATTERY_LOW,
+    THERMAL
+}
+
+/**
+ * Distinct, subtle ambient animation layer rendered over the HUD card border
+ * for Focus Nudge, Charging Surge, Low Battery Flicker, and Thermal Heat-Wave.
+ */
+@Composable
+fun CapriEventAuraOverlay(
+    style: CapriEventStyle,
+    modifier: Modifier = Modifier
+) {
+    if (style == CapriEventStyle.NONE) return
+    val colors = AppTheme.colors
+    val infinite = rememberInfiniteTransition(label = "capri_event_aura")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = when (style) {
+                    CapriEventStyle.CHARGING -> 1100
+                    CapriEventStyle.BATTERY_LOW -> 850
+                    CapriEventStyle.THERMAL -> 1400
+                    CapriEventStyle.FOCUS -> 2200
+                    CapriEventStyle.NONE -> 1000
+                },
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "aura_phase"
+    )
+
+    Canvas(modifier = modifier) {
+        when (style) {
+            CapriEventStyle.FOCUS -> {
+                // Calm expanding cyan/violet sonar breath ring
+                val radius = size.minDimension * (0.28f + 0.48f * phase)
+                drawCircle(
+                    color = colors.accentCyan.copy(alpha = (1f - phase) * 0.30f),
+                    radius = radius,
+                    center = Offset(size.width * 0.5f, size.height * 0.5f)
+                )
+            }
+            CapriEventStyle.CHARGING -> {
+                // Neon-green & cyan horizontal voltage surge sweep
+                val sweepX = phase * (size.width * 1.3f) - size.width * 0.15f
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            colors.accentMaskGreen.copy(alpha = 0.28f),
+                            colors.accentCyan.copy(alpha = 0.36f),
+                            Color.Transparent
+                        ),
+                        startX = sweepX - 90f,
+                        endX = sweepX + 90f
+                    ),
+                    size = size
+                )
+            }
+            CapriEventStyle.BATTERY_LOW -> {
+                // Pulsing crimson low-juice segmented bar along bottom edge
+                val segCount = 10
+                val segW = size.width / segCount
+                val pulseAlpha = if (phase < 0.5f) 0.7f else 0.22f
+                for (i in 0 until 2) {
+                    drawRect(
+                        color = colors.accentCrimson.copy(alpha = pulseAlpha),
+                        topLeft = Offset(i * segW + 4f, size.height - 5f),
+                        size = Size(segW - 8f, 3.5f)
+                    )
+                }
+            }
+            CapriEventStyle.THERMAL -> {
+                // Rising amber-to-crimson heat-wave shimmer lines
+                for (i in 0..3) {
+                    val localPhase = (phase + i * 0.25f) % 1f
+                    val y = size.height * (1f - localPhase)
+                    val alpha = sin(localPhase * Math.PI.toFloat()) * 0.35f
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                colors.holoGold.copy(alpha = alpha),
+                                colors.accentCrimson.copy(alpha = alpha),
+                                Color.Transparent
+                            )
+                        ),
+                        topLeft = Offset(0f, y),
+                        size = Size(size.width, 3f)
+                    )
+                }
+            }
+            CapriEventStyle.NONE -> Unit
+        }
+    }
+}

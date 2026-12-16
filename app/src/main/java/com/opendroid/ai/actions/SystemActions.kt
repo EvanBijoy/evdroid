@@ -258,6 +258,7 @@ class SystemActions @Inject constructor(
         VerifyContactAction(),
         PromptUserSelectionAction(agentLoop),
         GetSystemInfoAction(),
+        GetScreenTimeAction(),
         SetRingerModeAction(),
         AskUserAction(agentLoop),
         AnalyzeScreenshotAction(visionEngine),
@@ -922,6 +923,14 @@ class SystemActions @Inject constructor(
                 Log.e("ScreenshotAnalysis", "Analysis failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't analyze the screen right now.")
             }
+        }
+    }
+
+    private class GetScreenTimeAction : Action {
+        override val name: String = "GET_SCREEN_TIME"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val summary = com.opendroid.ai.core.agent.UsageStatsHelper.getDailyScreenTimeSummary(context)
+            return ActionResult(true, summary, null)
         }
     }
 

@@ -73,6 +73,8 @@ import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.data.models.ChatMessage
 import com.opendroid.ai.data.repository.SettingsRepository
 import com.opendroid.ai.ui.components.BadgeTone
+import com.opendroid.ai.ui.components.CapriEventAuraOverlay
+import com.opendroid.ai.ui.components.CapriEventStyle
 import com.opendroid.ai.ui.components.CapriPerchSprite
 import com.opendroid.ai.ui.components.CapriSpriteState
 import com.opendroid.ai.ui.components.HairlineCard
@@ -243,6 +245,8 @@ internal fun CapriOverlayCard(
     agentState: AgentState,
     tokensPerSec: Double = 0.0,
     autoListenTrigger: Int = 0,
+    initialStatusText: String? = null,
+    eventStyle: CapriEventStyle = CapriEventStyle.NONE,
     onSend: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenFullLink: () -> Unit,
@@ -302,9 +306,11 @@ internal fun CapriOverlayCard(
     }
 
     val spriteState = when {
-        agentState is AgentState.Error || agentState is AgentState.PlanProposed -> CapriSpriteState.ALERT
+        agentState is AgentState.Error || agentState is AgentState.PlanProposed ||
+            eventStyle == CapriEventStyle.BATTERY_LOW || eventStyle == CapriEventStyle.THERMAL -> CapriSpriteState.ALERT
         agentState is AgentState.Speaking -> CapriSpriteState.SPEAKING
-        isVoiceListening || agentState is AgentState.Thinking || agentState is AgentState.ExecutingPlan || agentState is AgentState.Listening -> CapriSpriteState.THINKING
+        isVoiceListening || agentState is AgentState.Thinking || agentState is AgentState.ExecutingPlan ||
+            agentState is AgentState.Listening || eventStyle == CapriEventStyle.CHARGING -> CapriSpriteState.THINKING
         else -> CapriSpriteState.IDLE
     }
 
@@ -318,6 +324,12 @@ internal fun CapriOverlayCard(
             ) { /* consume click so card stays open */ }
     ) {
         HairlineCard(cornerCut = 12.dp) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                CapriEventAuraOverlay(
+                    style = eventStyle,
+                    modifier = Modifier.matchParentSize()
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
             // Header
             Row(
                 modifier = Modifier
@@ -355,7 +367,7 @@ internal fun CapriOverlayCard(
                     is AgentState.ExecutingPlan -> s.currentStepDesc
                     is AgentState.Listening -> "Listening, runner…"
                     is AgentState.Error -> s.message
-                    else -> pokeLine ?: lastAgent?.text ?: "Yo runner — what are we hitting on this screen?"
+                    else -> pokeLine ?: lastAgent?.text ?: initialStatusText ?: "Yo runner — what are we hitting on this screen?"
                 }
                 Text(
                     text = statusLine,
@@ -499,6 +511,8 @@ internal fun CapriOverlayCard(
                         tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
                 }
             }
         }
