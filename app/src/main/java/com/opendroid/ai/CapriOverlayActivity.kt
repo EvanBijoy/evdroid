@@ -67,6 +67,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.opendroid.ai.core.agent.AgentLoop
 import com.opendroid.ai.core.agent.AgentState
 import com.opendroid.ai.core.service.CapriOverlayService
+import com.opendroid.ai.core.voice.CapriSoundEffects
 import com.opendroid.ai.core.voice.SpeechRecognitionEngine
 import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.data.models.ChatMessage
@@ -126,7 +127,7 @@ class CapriOverlayActivity : ComponentActivity() {
             agentLoop.onStopSpeakingCallback = { tts.stop() }
         }
         if (launchMode == MODE_HUD) {
-            tts.speak("Hey, runner!")
+            tts.speak(CapriSoundEffects.timeOfDayGreeting())
         }
 
         setContent {
