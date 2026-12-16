@@ -113,6 +113,9 @@ class CapriOverlayActivity : ComponentActivity() {
         if (agentLoop.onStopSpeakingCallback == null) {
             agentLoop.onStopSpeakingCallback = { tts.stop() }
         }
+        if (launchMode == MODE_HUD) {
+            tts.speak("Hey choom!")
+        }
 
         setContent {
             val config by settingsRepository.llmConfig.collectAsState(

@@ -32,7 +32,10 @@ class TextToSpeechEngine(
 ) : TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
+    @Volatile
     private var isInitialized = false
+    @Volatile
+    private var pendingSpeech: Triple<String, String, Boolean>? = null
     private var boundEnginePackage: String? = null
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -105,6 +108,7 @@ class TextToSpeechEngine(
                     tts?.setSpeechRate(targetRate)
                     isInitialized = true
                     Log.i(TAG, "TTS initialized: engine=${getBoundEngineLabel()} locale=$loc pitch=$targetPitch rate=$targetRate")
+                    flushPendingSpeech()
                     return
                 }
             }
@@ -112,9 +116,16 @@ class TextToSpeechEngine(
             tts?.setSpeechRate(targetRate)
             isInitialized = true
             Log.w(TAG, "TTS locale fallback; using engine default (${getBoundEngineLabel()})")
+            flushPendingSpeech()
         } else {
             Log.w(TAG, "TTS init failed with status=$status")
         }
+    }
+
+    private fun flushPendingSpeech() {
+        val pending = pendingSpeech ?: return
+        pendingSpeech = null
+        dispatchSpeak(pending.first, pending.second, pending.third, generation.get())
     }
 
     fun speak(
@@ -133,27 +144,47 @@ class TextToSpeechEngine(
             mainHandler.post { onCompletionListener?.invoke(utteranceId) }
             return utteranceId
         }
-        val sentences = splitIntoSentences(cleanText)
-        val speechGeneration = generation.get()
+        if (!isInitialized) {
+            pendingSpeech = Triple(cleanText, utteranceId, flush)
+            return utteranceId
+        }
+        dispatchSpeak(cleanText, utteranceId, flush, generation.get())
+        return utteranceId
+    }
+
+    private fun dispatchSpeak(
+        cleanText: String,
+        utteranceId: String,
+        flush: Boolean,
+        speechGeneration: Long
+    ) {
         scope.launch {
             if (isInitialized && generation.get() == speechGeneration) {
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    sentences.forEachIndexed { idx, chunk ->
-                        val queueMode = if (idx == 0 && flush) {
-                            TextToSpeech.QUEUE_FLUSH
-                        } else {
-                            TextToSpeech.QUEUE_ADD
+                    if (isSherpaBound()) {
+                        // Sherpa-ONNX Kokoro handles sentence segmentation natively in C++;
+                        // sending one continuous utterance avoids inter-utterance word skipping.
+                        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                        tts?.speak(cleanText, mode, null, utteranceId)
+                    } else {
+                        val sentences = splitIntoSentences(cleanText)
+                        sentences.forEachIndexed { idx, chunk ->
+                            val queueMode = if (idx == 0 && flush) {
+                                TextToSpeech.QUEUE_FLUSH
+                            } else {
+                                TextToSpeech.QUEUE_ADD
+                            }
+                            val chunkId = if (idx == sentences.lastIndex) utteranceId else "$utteranceId-$idx"
+                            tts?.speak(chunk, queueMode, null, chunkId)
                         }
-                        val chunkId = if (idx == sentences.lastIndex) utteranceId else "$utteranceId-$idx"
-                        tts?.speak(chunk, queueMode, null, chunkId)
                     }
                 }
             }
         }
-        return utteranceId
     }
 
     fun stop() {
+        pendingSpeech = null
         generation.incrementAndGet()
         scope.coroutineContext.cancelChildren()
         tts?.stop()

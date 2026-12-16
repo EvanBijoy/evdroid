@@ -103,6 +103,9 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     ?: CapriOverlayActivity.MODE_HUD
                 if (overlayView == null) {
                     showOverlay()
+                    if (launchMode == CapriOverlayActivity.MODE_HUD) {
+                        ttsEngine?.speak("Hey choom!")
+                    }
                 }
             }
         }
