@@ -80,12 +80,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
-        if (agentLoop.onSpeakCallback == null) {
-            agentLoop.onSpeakCallback = { text -> tts.speak(text) }
-        }
-        if (agentLoop.onStopSpeakingCallback == null) {
-            agentLoop.onStopSpeakingCallback = { tts.stop() }
-        }
+        agentLoop.onSpeakCallback = { text -> tts.speak(text) }
+        agentLoop.onStopSpeakingCallback = { tts.stop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -104,7 +100,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 if (overlayView == null) {
                     showOverlay()
                     if (launchMode == CapriOverlayActivity.MODE_HUD) {
-                        ttsEngine?.speak("Hey choom!")
+                        ttsEngine?.speak("Hey, choom!")
                     }
                 }
             }
