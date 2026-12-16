@@ -483,18 +483,22 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         }
         val appWindowRoot = windows
             ?.filter {
-                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
-                    it.root != null &&
-                    it.root?.packageName?.toString() != packageName
+                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
             }
-            ?.maxByOrNull { it.layer }
-            ?.root
-        if (appWindowRoot != null) {
-            @Suppress("DEPRECATION")
-            active?.recycle()
-            return appWindowRoot
-        }
-        return active
+            ?.sortedByDescending { it.layer }
+            ?.firstNotNullOfOrNull { win ->
+                val root = win.root
+                if (root != null && root.packageName?.toString() != packageName) {
+                    root
+                } else {
+                    @Suppress("DEPRECATION")
+                    root?.recycle()
+                    null
+                }
+            }
+        @Suppress("DEPRECATION")
+        active?.recycle()
+        return appWindowRoot
     }
 
     // --- Node Automation Methods ---

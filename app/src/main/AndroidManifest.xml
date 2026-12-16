@@ -176,6 +176,10 @@
             android:name=".core.service.FloatingPillService"
             android:exported="false" />
 
+        <service
+            android:name=".core.service.CapriOverlayService"
+            android:exported="false" />
+
         <!-- Notification Listener Service for Reading & Auto-Reply -->
         <service
             android:name=".core.service.OpenDroidNotificationListener"

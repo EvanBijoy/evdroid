@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -63,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.opendroid.ai.core.agent.AgentLoop
 import com.opendroid.ai.core.agent.AgentState
+import com.opendroid.ai.core.service.CapriOverlayService
 import com.opendroid.ai.core.voice.SpeechRecognitionEngine
 import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.data.models.ChatMessage
@@ -96,6 +99,10 @@ class CapriOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Settings.canDrawOverlays(this)) {
+            launchOverlayServiceAndFinish(intent)
+            return
+        }
         window.setBackgroundDrawableResource(android.R.color.transparent)
         launchMode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_HUD
 
@@ -128,8 +135,23 @@ class CapriOverlayActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (Settings.canDrawOverlays(this)) {
+            launchOverlayServiceAndFinish(intent)
+            return
+        }
         setIntent(intent)
         launchMode = intent.getStringExtra(EXTRA_MODE) ?: MODE_HUD
+    }
+
+    private fun launchOverlayServiceAndFinish(srcIntent: Intent?) {
+        val mode = srcIntent?.getStringExtra(EXTRA_MODE) ?: MODE_HUD
+        startService(Intent(this, CapriOverlayService::class.java).apply {
+            action = CapriOverlayService.ACTION_SHOW
+            putExtra(EXTRA_MODE, mode)
+        })
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     override fun onDestroy() {
@@ -156,61 +178,14 @@ private fun CapriOverlayHud(
     modelsViewModel: ModelsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val colors = AppTheme.colors
     val messages by chatViewModel.conversationHistory.collectAsState()
     val agentState by chatViewModel.visibleAgentState.collectAsState()
     val telemetry by modelsViewModel.telemetry.collectAsState()
 
-    var input by remember { mutableStateOf("") }
-    var isVoiceListening by remember { mutableStateOf(false) }
-
-    val speechEngine = remember(context) { SpeechRecognitionEngine(context) }
-    DisposableEffect(speechEngine) {
-        onDispose { speechEngine.destroy() }
-    }
-
-    fun startVoice() {
-        isVoiceListening = true
-        speechEngine.startListening(
-            onResult = { spoken ->
-                isVoiceListening = false
-                if (spoken.isNotBlank()) chatViewModel.sendMessage(spoken, context)
-            },
-            onError = { err ->
-                isVoiceListening = false
-                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-
     val audioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startVoice()
-        else Toast.makeText(context, "Mic permission required", Toast.LENGTH_SHORT).show()
-    }
-
-    LaunchedEffect(mode) {
-        when (mode) {
-            CapriOverlayActivity.MODE_VOICE -> {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED
-                ) {
-                    startVoice()
-                } else {
-                    audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }
-            CapriOverlayActivity.MODE_REMEMBER -> {
-                chatViewModel.sendMessage("read screen and remember", context)
-            }
-        }
-    }
-
-    val spriteState = when {
-        agentState is AgentState.Error || agentState is AgentState.PlanProposed -> CapriSpriteState.ALERT
-        isVoiceListening || agentState is AgentState.Thinking || agentState is AgentState.ExecutingPlan || agentState is AgentState.Listening -> CapriSpriteState.THINKING
-        else -> CapriSpriteState.IDLE
+        if (!granted) Toast.makeText(context, "Mic permission required", Toast.LENGTH_SHORT).show()
     }
 
     Box(
@@ -225,206 +200,282 @@ private fun CapriOverlayHud(
             .padding(horizontal = 16.dp, vertical = 28.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer(clip = false)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { /* consume click so card stays open */ }
-        ) {
-            HairlineCard(cornerCut = 12.dp) {
-                // Header
+        CapriOverlayCard(
+            mode = mode,
+            messages = messages,
+            agentState = agentState,
+            tokensPerSec = telemetry.tokensPerSec,
+            onSend = { query -> chatViewModel.sendMessage(query, context) },
+            onDismiss = onDismiss,
+            onOpenFullLink = onOpenFullLink,
+            onRequestAudioPermission = { audioLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+        )
+    }
+}
+
+@Composable
+internal fun CapriOverlayCard(
+    mode: String,
+    messages: List<ChatMessage>,
+    agentState: AgentState,
+    tokensPerSec: Double = 0.0,
+    onSend: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onOpenFullLink: () -> Unit,
+    onInputFocusChanged: (Boolean) -> Unit = {},
+    onRequestAudioPermission: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val colors = AppTheme.colors
+
+    var input by remember { mutableStateOf("") }
+    var isVoiceListening by remember { mutableStateOf(false) }
+
+    val speechEngine = remember(context) { SpeechRecognitionEngine(context) }
+    DisposableEffect(speechEngine) {
+        onDispose { speechEngine.destroy() }
+    }
+
+    fun startVoice() {
+        isVoiceListening = true
+        speechEngine.startListening(
+            onResult = { spoken ->
+                isVoiceListening = false
+                if (spoken.isNotBlank()) onSend(spoken)
+            },
+            onError = { err ->
+                isVoiceListening = false
+                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    LaunchedEffect(mode) {
+        when (mode) {
+            CapriOverlayActivity.MODE_VOICE -> {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED
+                ) {
+                    startVoice()
+                } else {
+                    onRequestAudioPermission?.invoke()
+                }
+            }
+            CapriOverlayActivity.MODE_REMEMBER -> {
+                onSend("read screen and remember")
+            }
+        }
+    }
+
+    val spriteState = when {
+        agentState is AgentState.Error || agentState is AgentState.PlanProposed -> CapriSpriteState.ALERT
+        isVoiceListening || agentState is AgentState.Thinking || agentState is AgentState.ExecutingPlan || agentState is AgentState.Listening -> CapriSpriteState.THINKING
+        else -> CapriSpriteState.IDLE
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer(clip = false)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { /* consume click so card stays open */ }
+    ) {
+        HairlineCard(cornerCut = 12.dp) {
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 64.dp, top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "CAPRI // RELIC HUD",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary
+                )
+                TelemetryBadge(
+                    text = if (tokensPerSec > 0.0) {
+                        String.format("NPU %.1f t/s", tokensPerSec)
+                    } else {
+                        "GenieX · NPU"
+                    },
+                    tone = if (spriteState == CapriSpriteState.THINKING) BadgeTone.ACTIVE else BadgeTone.NEUTRAL
+                )
+            }
+            HairlineDivider()
+
+            // Live response / status area
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val lastAgent = messages.lastOrNull { it.sender == ChatMessage.Sender.AGENT }
+                val statusLine = when (val s = agentState) {
+                    is AgentState.Thinking -> "NPU jacked in — thinking…"
+                    is AgentState.ExecutingPlan -> s.currentStepDesc
+                    is AgentState.Listening -> "Listening, choom…"
+                    is AgentState.Error -> s.message
+                    else -> lastAgent?.text ?: "Yo choom — what are we hitting on this screen?"
+                }
+                Text(
+                    text = statusLine,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (agentState is AgentState.Error) colors.accentCrimson else colors.textPrimary,
+                    maxLines = 5
+                )
+
+                // Quick action chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 64.dp, top = 12.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "CAPRI // RELIC HUD",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary
-                    )
-                    TelemetryBadge(
-                        text = if (telemetry.tokensPerSec > 0.0) {
-                            String.format("NPU %.1f t/s", telemetry.tokensPerSec)
+                    HudChip("[SCAN SCREEN]") {
+                        onSend("read my screen")
+                    }
+                    HudChip("[REMEMBER]") {
+                        onSend("read screen and remember")
+                    }
+                    HudChip("[VOICE]") {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            startVoice()
                         } else {
-                            "GenieX · NPU"
-                        },
-                        tone = if (spriteState == CapriSpriteState.THINKING) BadgeTone.ACTIVE else BadgeTone.NEUTRAL
-                    )
-                }
-                HairlineDivider()
-
-                // Live response / status area
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val lastAgent = messages.lastOrNull { it.sender == ChatMessage.Sender.AGENT }
-                    val statusLine = when (val s = agentState) {
-                        is AgentState.Thinking -> "NPU jacked in — thinking…"
-                        is AgentState.ExecutingPlan -> s.currentStepDesc
-                        is AgentState.Listening -> "Listening, choom…"
-                        is AgentState.Error -> s.message
-                        else -> lastAgent?.text ?: "Yo choom — what are we hitting on this screen?"
+                            onRequestAudioPermission?.invoke()
+                        }
                     }
-                    Text(
-                        text = statusLine,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (agentState is AgentState.Error) colors.accentCrimson else colors.textPrimary,
-                        maxLines = 5
-                    )
-
-                    // Quick action chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HudChip("[SCAN SCREEN]") {
-                            chatViewModel.sendMessage("read my screen", context)
-                        }
-                        HudChip("[REMEMBER]") {
-                            chatViewModel.sendMessage("read screen and remember", context)
-                        }
-                        HudChip("[VOICE]") {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                                == PackageManager.PERMISSION_GRANTED
-                            ) {
-                                startVoice()
-                            } else {
-                                audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                        HudChip("[FULL LINK]", onClick = onOpenFullLink)
-                    }
+                    HudChip("[FULL LINK]", onClick = onOpenFullLink)
                 }
+            }
 
-                HairlineDivider()
+            HairlineDivider()
 
-                // Input row
-                Row(
+            // Input row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f)
+                        .clip(CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp))
+                        .background(colors.background)
+                        .border(1.dp, colors.borderColor, CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp))
-                            .background(colors.background)
-                            .border(1.dp, colors.borderColor, CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp))
-                            .padding(horizontal = 10.dp, vertical = 9.dp)
-                    ) {
-                        if (input.isEmpty()) {
-                            Text(
-                                text = "Ask Capri or command screen…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                        }
-                        BasicTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                            cursorBrush = SolidColor(colors.accentMaskGreen),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    val trimmed = input.trim()
-                                    if (trimmed.isNotEmpty()) {
-                                        input = ""
-                                        chatViewModel.sendMessage(trimmed, context)
-                                    }
-                                }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                    if (input.isEmpty()) {
+                        Text(
+                            text = "Ask Capri or command screen…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
                         )
                     }
-
-                    Surface(
-                        onClick = {
-                            if (isVoiceListening) {
-                                isVoiceListening = false
-                                speechEngine.stopListening()
-                            } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                                == PackageManager.PERMISSION_GRANTED
-                            ) {
-                                startVoice()
-                            } else {
-                                audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        shape = CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp),
-                        color = if (isVoiceListening) colors.accentMaskGreen.copy(alpha = 0.16f) else colors.cardBackground,
-                        border = BorderStroke(1.dp, if (isVoiceListening) colors.accentMaskGreen else colors.borderColor),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isVoiceListening) Icons.Outlined.Stop else Icons.Outlined.Mic,
-                                contentDescription = "Voice",
-                                tint = if (isVoiceListening) colors.accentMaskGreen else colors.textPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    if (input.isNotBlank()) {
-                        Surface(
-                            onClick = {
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                        cursorBrush = SolidColor(colors.accentMaskGreen),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
                                 val trimmed = input.trim()
                                 if (trimmed.isNotEmpty()) {
                                     input = ""
-                                    chatViewModel.sendMessage(trimmed, context)
+                                    onSend(trimmed)
+                                    onInputFocusChanged(false)
                                 }
-                            },
-                            shape = CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp),
-                            color = colors.accentMaskGreen.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, colors.accentMaskGreen.copy(alpha = 0.5f)),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = "Send",
-                                    tint = colors.accentMaskGreen,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
-                        }
-                    }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { onInputFocusChanged(it.isFocused) }
+                    )
+                }
 
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Surface(
+                    onClick = {
+                        if (isVoiceListening) {
+                            isVoiceListening = false
+                            speechEngine.stopListening()
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            startVoice()
+                        } else {
+                            onRequestAudioPermission?.invoke()
+                        }
+                    },
+                    shape = CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp),
+                    color = if (isVoiceListening) colors.accentMaskGreen.copy(alpha = 0.16f) else colors.cardBackground,
+                    border = BorderStroke(1.dp, if (isVoiceListening) colors.accentMaskGreen else colors.borderColor),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Close HUD",
-                            tint = colors.textSecondary,
+                            imageVector = if (isVoiceListening) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                            contentDescription = "Voice",
+                            tint = if (isVoiceListening) colors.accentMaskGreen else colors.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-            }
 
-            // Perched Capri Sprite gripping top-right card edge
-            CapriPerchSprite(
-                state = spriteState,
-                size = 68.dp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = (-6).dp, y = (-34).dp)
-            )
+                if (input.isNotBlank()) {
+                    Surface(
+                        onClick = {
+                            val trimmed = input.trim()
+                            if (trimmed.isNotEmpty()) {
+                                input = ""
+                                onSend(trimmed)
+                                onInputFocusChanged(false)
+                            }
+                        },
+                        shape = CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp),
+                        color = colors.accentMaskGreen.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, colors.accentMaskGreen.copy(alpha = 0.5f)),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Send",
+                                tint = colors.accentMaskGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close HUD",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
+
+        // Perched Capri Sprite gripping top-right card edge
+        CapriPerchSprite(
+            state = spriteState,
+            size = 68.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = (-6).dp, y = (-34).dp)
+        )
     }
 }
 

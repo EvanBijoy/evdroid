@@ -1,0 +1,221 @@
+package com.opendroid.ai.core.service
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.opendroid.ai.CapriOverlayActivity
+import com.opendroid.ai.CapriOverlayCard
+import com.opendroid.ai.MainActivity
+import com.opendroid.ai.core.agent.AgentLoop
+import com.opendroid.ai.core.voice.TextToSpeechEngine
+import com.opendroid.ai.data.models.LLMConfig
+import com.opendroid.ai.data.repository.ConversationRepository
+import com.opendroid.ai.data.repository.SettingsRepository
+import com.opendroid.ai.ui.theme.OpenDroidTheme
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+
+/**
+ * True `TYPE_APPLICATION_OVERLAY` floating HUD service.
+ * Keeps the underlying app resumed and focused (`FLAG_NOT_FOCUSABLE` unless typing),
+ * so `[SCAN SCREEN]` and `[REMEMBER]` always read the foreground app behind the HUD.
+ */
+@AndroidEntryPoint
+class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
+
+    @Inject lateinit var agentLoop: AgentLoop
+    @Inject lateinit var conversationRepository: ConversationRepository
+    @Inject lateinit var settingsRepository: SettingsRepository
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
+
+    private var windowManager: WindowManager? = null
+    private var overlayView: ComposeView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var ttsEngine: TextToSpeechEngine? = null
+    private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
+        if (agentLoop.onSpeakCallback == null) {
+            agentLoop.onSpeakCallback = { text -> tts.speak(text) }
+        }
+        if (agentLoop.onStopSpeakingCallback == null) {
+            agentLoop.onStopSpeakingCallback = { tts.stop() }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent?.action) {
+            ACTION_HIDE -> {
+                removeOverlay()
+                stopSelf()
+            }
+            else -> {
+                launchMode = intent?.getStringExtra(CapriOverlayActivity.EXTRA_MODE)
+                    ?: CapriOverlayActivity.MODE_HUD
+                if (overlayView == null) {
+                    showOverlay()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        removeOverlay()
+        ttsEngine?.destroy()
+        ttsEngine = null
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        super.onDestroy()
+    }
+
+    private fun showOverlay() {
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val density = resources.displayMetrics.density
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (20 * density).toInt()
+        }
+        layoutParams = params
+
+        val composeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@CapriOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@CapriOverlayService)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    setOverlayFocusable(false)
+                }
+                false
+            }
+            setContent {
+                val config by settingsRepository.llmConfig.collectAsState(initial = LLMConfig())
+                val messages by conversationRepository.conversations.collectAsState(initial = emptyList())
+                val agentState by agentLoop.agentState.collectAsState()
+
+                OpenDroidTheme(isDarkTheme = config.isDarkMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 36.dp)
+                    ) {
+                        CapriOverlayCard(
+                            mode = launchMode,
+                            messages = messages,
+                            agentState = agentState,
+                            onSend = { query ->
+                                setOverlayFocusable(false)
+                                agentLoop.processQuery(query, this@CapriOverlayService, null)
+                            },
+                            onDismiss = {
+                                removeOverlay()
+                                stopSelf()
+                            },
+                            onOpenFullLink = {
+                                startActivity(Intent(this@CapriOverlayService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                })
+                                removeOverlay()
+                                stopSelf()
+                            },
+                            onInputFocusChanged = { focused ->
+                                setOverlayFocusable(focused)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        overlayView = composeView
+        windowManager?.addView(composeView, params)
+    }
+
+    private fun setOverlayFocusable(focusable: Boolean) {
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        val hadNotFocusable = (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0
+        if (focusable && hadNotFocusable) {
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            runCatching { windowManager?.updateViewLayout(view, params) }
+        } else if (!focusable && !hadNotFocusable) {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            runCatching { windowManager?.updateViewLayout(view, params) }
+        }
+    }
+
+    private fun removeOverlay() {
+        overlayView?.let { runCatching { windowManager?.removeView(it) } }
+        overlayView = null
+        layoutParams = null
+    }
+
+    companion object {
+        const val ACTION_SHOW = "com.opendroid.aiagent.ACTION_CAPRI_OVERLAY_SHOW"
+        const val ACTION_HIDE = "com.opendroid.aiagent.ACTION_CAPRI_OVERLAY_HIDE"
+    }
+}
