@@ -181,7 +181,11 @@ private fun CapriOverlayHud(
     modelsViewModel: ModelsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val messages by chatViewModel.conversationHistory.collectAsState()
+    val allMessages by chatViewModel.conversationHistory.collectAsState()
+    val hudOpenedAtMs = remember(mode) { System.currentTimeMillis() }
+    val messages = remember(allMessages, hudOpenedAtMs) {
+        allMessages.filter { it.timestamp >= hudOpenedAtMs }
+    }
     val agentState by chatViewModel.visibleAgentState.collectAsState()
     val telemetry by modelsViewModel.telemetry.collectAsState()
 

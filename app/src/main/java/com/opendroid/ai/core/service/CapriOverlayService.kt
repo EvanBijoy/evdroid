@@ -63,6 +63,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var ttsEngine: TextToSpeechEngine? = null
     private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
+    private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,6 +99,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 launchMode = intent?.getStringExtra(CapriOverlayActivity.EXTRA_MODE)
                     ?: CapriOverlayActivity.MODE_HUD
                 if (overlayView == null) {
+                    hudOpenedAtMs = System.currentTimeMillis()
                     showOverlay()
                     if (launchMode == CapriOverlayActivity.MODE_HUD) {
                         ttsEngine?.speak("Hey, choom!")
@@ -152,7 +154,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             }
             setContent {
                 val config by settingsRepository.llmConfig.collectAsState(initial = LLMConfig())
-                val messages by conversationRepository.conversations.collectAsState(initial = emptyList())
+                val allMessages by conversationRepository.conversations.collectAsState(initial = emptyList())
+                val messages = allMessages.filter { it.timestamp >= hudOpenedAtMs }
                 val agentState by agentLoop.agentState.collectAsState()
 
                 OpenDroidTheme(isDarkTheme = config.isDarkMode) {
