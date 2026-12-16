@@ -157,11 +157,8 @@ class OpenDroidAccessibilityService : AccessibilityService() {
      * enabled AND the device is unlocked.
      */
     private fun refreshFloatingButtonVisibility() {
-        if (showFloatingButtonSetting && !isDeviceLocked) {
-            addFloatingButton()
-        } else {
-            removeFloatingButton()
-        }
+        // Always-on Accessibility floating circle removed; use FloatingPillService in System instead.
+        removeFloatingButton()
     }
 
     private fun addFloatingButton() {
@@ -595,6 +592,204 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         }.build()
 
         return dispatchGesture(gesture, null, null)
+    }
+
+    // --- Reactive UI Tree Inspection & Node-Indexed Actions ---
+
+    data class UiNodeInfo(
+        val index: Int,
+        val text: String,
+        val contentDesc: String,
+        val resourceId: String,
+        val editable: Boolean,
+        val clickable: Boolean,
+        val centerX: Int,
+        val centerY: Int
+    ) {
+        fun toCompactLine(): String = buildString {
+            append("[$index] ")
+            if (editable) append("EDIT ") else if (clickable) append("BTN ")
+            if (text.isNotBlank()) append("text=\"${text.take(40)}\" ")
+            if (contentDesc.isNotBlank()) append("desc=\"${contentDesc.take(40)}\" ")
+            if (resourceId.isNotBlank()) append("id=$resourceId ")
+            append("(${centerX},${centerY})")
+        }.trim()
+    }
+
+    @Volatile
+    private var lastDumpedNodes: List<UiNodeInfo> = emptyList()
+
+    fun dumpInteractiveNodes(maxNodes: Int = 40): List<UiNodeInfo> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val collected = mutableListOf<UiNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        val rect = android.graphics.Rect()
+
+        while (queue.isNotEmpty() && collected.size < maxNodes) {
+            val node = queue.removeFirst()
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+            if (node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val resId = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty()
+                val editable = node.isEditable
+                val clickable = node.isClickable
+                if (editable || clickable || text.isNotEmpty() || desc.isNotEmpty()) {
+                    node.getBoundsInScreen(rect)
+                    if (rect.width() > 0 && rect.height() > 0) {
+                        collected += UiNodeInfo(
+                            index = collected.size,
+                            text = text,
+                            contentDesc = desc,
+                            resourceId = resId,
+                            editable = editable,
+                            clickable = clickable,
+                            centerX = rect.centerX(),
+                            centerY = rect.centerY()
+                        )
+                    }
+                }
+            }
+            @Suppress("DEPRECATION")
+            node.recycle()
+        }
+        while (queue.isNotEmpty()) {
+            @Suppress("DEPRECATION")
+            queue.removeFirst().recycle()
+        }
+        lastDumpedNodes = collected
+        return collected
+    }
+
+    fun clickNode(nodeIndex: Int): Boolean {
+        val target = lastDumpedNodes.getOrNull(nodeIndex)
+            ?: dumpInteractiveNodes().getOrNull(nodeIndex)
+            ?: return false
+        val node = findNodeAt(target.centerX, target.centerY, requireEditable = false)
+        if (node != null) {
+            val clicked = tryClickNodeOrParent(node)
+            @Suppress("DEPRECATION")
+            node.recycle()
+            if (clicked) return true
+        }
+        return clickCoordinates(target.centerX.toFloat(), target.centerY.toFloat())
+    }
+
+    fun clickContentDesc(desc: String): Boolean {
+        val needle = desc.trim()
+        if (needle.isEmpty()) return false
+        val nodes = dumpInteractiveNodes(maxNodes = 60)
+        val match = nodes.firstOrNull {
+            it.contentDesc.contains(needle, ignoreCase = true) ||
+                it.text.contains(needle, ignoreCase = true)
+        } ?: return findAndClick(needle)
+        return clickNode(match.index)
+    }
+
+    fun typeIntoNode(nodeIndex: Int, content: String, submit: Boolean = true): Boolean {
+        val target = lastDumpedNodes.getOrNull(nodeIndex)
+            ?: dumpInteractiveNodes().getOrNull(nodeIndex)
+        var editableNode = target?.let { findNodeAt(it.centerX, it.centerY, requireEditable = true) }
+        if (editableNode == null) {
+            // If user/LLM picked a non-editable search container, tap it first then find focused/editable EditText
+            if (target != null) {
+                clickCoordinates(target.centerX.toFloat(), target.centerY.toFloat())
+                Thread.sleep(250)
+            }
+            editableNode = findFirstEditableNode()
+        }
+        if (editableNode == null) return false
+        return try {
+            editableNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            editableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, content)
+            }
+            val typed = editableNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (typed && submit) {
+                Thread.sleep(150)
+                performImeEnter()
+            }
+            typed
+        } finally {
+            @Suppress("DEPRECATION")
+            editableNode.recycle()
+        }
+    }
+
+    private fun tryClickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        var parent = node.parent
+        while (parent != null) {
+            if (parent.isClickable) {
+                val ok = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                @Suppress("DEPRECATION")
+                parent.recycle()
+                if (ok) return true
+                break
+            }
+            val next = parent.parent
+            @Suppress("DEPRECATION")
+            parent.recycle()
+            parent = next
+        }
+        return false
+    }
+
+    private fun findNodeAt(x: Int, y: Int, requireEditable: Boolean): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        val rect = android.graphics.Rect()
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Int.MAX_VALUE
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+            if (node.isVisibleToUser && (!requireEditable || node.isEditable)) {
+                node.getBoundsInScreen(rect)
+                if (rect.contains(x, y)) {
+                    val area = rect.width() * rect.height()
+                    if (area in 1 until bestArea) {
+                        @Suppress("DEPRECATION")
+                        best?.recycle()
+                        best = node
+                        bestArea = area
+                        continue
+                    }
+                }
+            }
+            @Suppress("DEPRECATION")
+            node.recycle()
+        }
+        return best
+    }
+
+    private fun findFirstEditableNode(): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (node.isVisibleToUser && node.isEditable) {
+                while (queue.isNotEmpty()) {
+                    @Suppress("DEPRECATION")
+                    queue.removeFirst().recycle()
+                }
+                return node
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+            @Suppress("DEPRECATION")
+            node.recycle()
+        }
+        return null
     }
 
     // --- Screen Text Extraction ---

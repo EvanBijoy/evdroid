@@ -26,20 +26,10 @@ import javax.inject.Singleton
 
 @Singleton
 class LLMProviderFactory @Inject constructor(
-    private val claudeProvider: Provider<ClaudeProvider>,
-    private val openAIProvider: Provider<OpenAIProvider>,
+    private val genieXProvider: Provider<GenieXProvider>,
     private val geminiProvider: Provider<GeminiProvider>,
-    private val mistralProvider: Provider<MistralProvider>,
-    private val groqProvider: Provider<GroqProvider>,
-    private val ollamaProvider: Provider<OllamaProvider>,
     private val openRouterProvider: Provider<OpenRouterProvider>,
-    private val togetherAIProvider: Provider<TogetherAIProvider>,
-    private val cohereProvider: Provider<CohereProvider>,
-    private val deepSeekProvider: Provider<DeepSeekProvider>,
-    private val copilotProvider: Provider<CopilotProvider>,
-    private val opencodeGoProvider: Provider<OpencodeGoProvider>,
     private val customOpenAIProvider: Provider<CustomOpenAIProvider>,
-    private val gemmaProvider: Provider<GemmaProvider>,
     private val liteRTLMProvider: Provider<LiteRTLMProvider>,
     private val hybridOnDeviceProvider: Provider<HybridOnDeviceProvider>,
     private val settingsRepository: SettingsRepository,
@@ -57,24 +47,13 @@ class LLMProviderFactory @Inject constructor(
 
     fun getProviderByName(name: String): LLMProvider {
         val rawProvider = when (name) {
-            "Anthropic Claude" -> claudeProvider.get()
-            "OpenAI" -> openAIProvider.get()
-            "Google Gemini" -> geminiProvider.get()
-            "Mistral AI" -> mistralProvider.get()
-            "Groq" -> groqProvider.get()
-            "Ollama" -> ollamaProvider.get()
-            "OpenRouter" -> openRouterProvider.get()
-            "Together AI" -> togetherAIProvider.get()
-            "Cohere" -> cohereProvider.get()
-            "DeepSeek" -> deepSeekProvider.get()
-            "Copilot API" -> copilotProvider.get()
-            "Opencode-Go" -> opencodeGoProvider.get()
-            "Custom OpenAI Compatible" -> customOpenAIProvider.get()
-            // Hybrid on-device: both old and new names map here
-            "On-Device AI",
-            "Gemma 4 (On-device)" -> hybridOnDeviceProvider.get()
-            // Direct backend access (for advanced users / testing)
-            "LiteRT-LM (On-device)" -> liteRTLMProvider.get()
+            ProviderCatalog.GENIEX -> genieXProvider.get()
+            ProviderCatalog.GEMINI -> geminiProvider.get()
+            ProviderCatalog.OPENROUTER -> openRouterProvider.get()
+            ProviderCatalog.CUSTOM_OPENAI -> customOpenAIProvider.get()
+            ProviderCatalog.ON_DEVICE,
+            ProviderCatalog.LEGACY_ON_DEVICE -> hybridOnDeviceProvider.get()
+            ProviderCatalog.LITERT -> liteRTLMProvider.get()
             else -> {
                 // A name this build doesn't know, such as a provider renamed or removed
                 // without a ProviderCatalog alias. Never substitute another vendor (#82).
@@ -125,15 +104,13 @@ class LLMProviderFactory @Inject constructor(
         val provider = ProviderCatalog.canonicalName(providerName)
         if (ProviderCatalog.isOnDevice(provider)) return true
         return when (provider) {
-            "Ollama" -> config.ollamaUrl.isNotBlank()
-            "Copilot API" -> config.copilotUrl.isNotBlank()
-            "Custom OpenAI Compatible" ->
+            ProviderCatalog.CUSTOM_OPENAI ->
                 config.customEndpoints[provider].orEmpty().isNotBlank() &&
                     config.apiKeys[provider].orEmpty().isNotBlank()
             else -> {
                 val model = config.selectedModelFor(provider)
                 !ProviderCatalog.requiresApiKey(provider) ||
-                    (provider == "Google Gemini" && model == "gemini-nano") ||
+                    (provider == ProviderCatalog.GEMINI && model == "gemini-nano") ||
                     config.apiKeys[provider].orEmpty().isNotBlank()
             }
         }
@@ -238,21 +215,16 @@ class WrappedLLMProvider(
         val config = configProvider()
         val provider = ProviderCatalog.canonicalName(name)
         val model = config.selectedModelFor(provider)
-        val endpoint = when (provider) {
-            "Custom OpenAI Compatible" -> config.customEndpoints[provider].orEmpty().trim()
-            "Copilot API" -> config.copilotUrl.trim()
-            "Ollama" -> config.ollamaUrl.trim()
-            else -> config.customEndpoints[provider].orEmpty().trim()
-        }
+        val endpoint = config.customEndpoints[provider].orEmpty().trim()
         val apiKey = config.apiKeys[provider].orEmpty()
 
         if (ProviderCatalog.requiresApiKey(provider) &&
-            !(provider == "Google Gemini" && model == "gemini-nano") &&
+            !(provider == ProviderCatalog.GEMINI && model == "gemini-nano") &&
             apiKey.isBlank()
         ) {
             throw LLMErrorMapper.authMissing(provider, model)
         }
-        if (provider in setOf("Custom OpenAI Compatible", "Copilot API", "Ollama") && endpoint.isBlank()) {
+        if (provider == ProviderCatalog.CUSTOM_OPENAI && endpoint.isBlank()) {
             throw LLMErrorMapper.requestInvalid(provider, model)
         }
 

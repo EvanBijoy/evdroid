@@ -1,283 +1,74 @@
-<p align="center">
-  <img src="assets/backgroundremoved.png" alt="OpenDroid Logo" width="200px">
-</p>
-
-<h1 align="center">OpenDroid</h1>
-
-<p align="center">
-  <strong>🤖 The Open-Source Autonomous AI Agent for Android</strong>
-</p>
-
-<p align="center">
-  <em>Your phone. Your rules. Your AI.</em>
-</p>
-
-<p align="center">
-  <a href="https://github.com/JMAN730/opendroid/releases"><img src="https://img.shields.io/github/v/release/JMAN730/opendroid?style=for-the-badge&color=00FF88&labelColor=0D1117&logo=android&logoColor=white" alt="Release"></a>
-  <a href="https://github.com/JMAN730/opendroid/stargazers"><img src="https://img.shields.io/github/stars/JMAN730/opendroid?style=for-the-badge&color=FFD700&labelColor=0D1117&logo=github&logoColor=white" alt="Stars"></a>
-  <a href="https://github.com/JMAN730/opendroid/blob/main/LICENSE"><img src="https://img.shields.io/github/license/JMAN730/opendroid?style=for-the-badge&color=00BFFF&labelColor=0D1117" alt="License"></a>
-  <a href="https://discord.gg/knRMyFmvpp"><img src="https://img.shields.io/badge/Discord-Join%20Us-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=0D1117" alt="Discord"></a>
-</p>
-
-<p align="center">
-  <a href="https://www.producthunt.com/products/opendroid?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-opendroid" target="_blank" rel="noopener noreferrer"><img alt="Opendroid  - Autonomous A.I agent for Android. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1205420&amp;theme=light&amp;t=1784972318707"></a>
-</p>
-
-<p align="center">
-  <a href="#-features">Features</a> •
-  <a href="#-architecture">Architecture</a> •
-  <a href="#%EF%B8%8F-getting-started">Get Started</a> •
-  <a href="#-supported-llm-providers">Providers</a> •
-  <a href="#-license">License</a>
-</p>
-
----
-
-## 🎯 What is OpenDroid?
-
-OpenDroid isn't just another chatbot. It's a **fully autonomous AI agent** that lives on your Android phone and actually *does things* for you.
-
-> *"Check if it's going to rain tomorrow, and if so, text my wife that I'll be late and set an alarm for 6 PM."*
-
-OpenDroid will **plan** this as 3 steps, **execute** each one, **verify** the results, and **adapt** if anything fails — all without you lifting a finger.
-
----
-
-## ✨ Features
-
-### 🧠 Autonomous Agent Engine
-| Capability | Description |
-|------------|-------------|
-| **Self-Planning** | Breaks complex commands into sequential steps with dependency tracking |
-| **Habit & Routine Detection** | Mines recurring daily app sequences (e.g. Gmail $\to$ Calendar $\to$ Slack at 9 AM) and offers one-click automated routines |
-| **Re-Evaluation** | Monitors execution results and dynamically replans when steps fail |
-| **Compound Intent Guard** | Smart detection of multi-action commands (e.g. "open WhatsApp *and* send message") |
-| **Contact Disambiguation** | 4-tier contact resolution with fuzzy matching and relationship aliases ("call dad") |
-
-### 🛠️ On-Device Model Manager (LiteRT-LM)
-| Capability | Description |
-|------------|-------------|
-| **Background Downloader** | Real network downloads (via WorkManager) with Pause/Resume, cellular support, speed tracking, and ETA |
-| **Secure Authentication** | Direct Android Keystore AES-GCM token storage to securely fetch gated Hugging Face models |
-| **Integrity Verification** | Computes SHA-256 hashes and verifies LiteRT engine loading compatibility before marking READY |
-| **Local Model Import** | Direct offline importing of catalog or freestanding custom `.task` / `.litertlm` files with JNI verification checks |
-
-### 📱 Full Device Control
-| Action | Examples |
-|--------|----------|
-| **System** | Brightness, WiFi, Bluetooth, Flashlight, DND, Volume, Screenshot |
-| **Communication** | WhatsApp messages, Telegram messages/channels (`@user`), Calls, SMS, Email drafts |
-| **Routines** | Morning briefings, agenda summaries, automated macro sequences |
-| **Productivity** | Screen extraction ("Read & Remember"), Alarms, Timers, Reminders, Calendar events, Notes |
-| **Navigation** | Google Maps directions, Uber/Ola booking |
-| **Media** | Play/pause music, YouTube search, camera |
-| **Finance** | UPI payments, bill splitting, currency conversion |
-| **Smart Home** | Google Home device control |
-
-### 👁️ Vision Engine & Screen Understanding
-Captures screenshots via Accessibility API and feeds them to vision-capable LLMs for real-time screen analysis and **"Read & Remember"** multimodal meeting/note extraction. Falls back to accessibility tree text-scraping on older devices.
-
-### 🗄️ 4-Tier Personal Knowledge Graph
-
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                 Personal Knowledge Graph                    │
-├──────────────┬──────────────┬────────────────┬──────────────┤
-│ ⚡ Level 1   │  🧠 Level 2  │   📈 Level 3   │  🔒 Level 4  │
-│  Temporary   │  Long-Term   │    Learned     │  Sensitive   │
-│   (Active    │  (Explicit   │    Patterns    │ (Keystore    │
-│    Plan)     │    Facts)    │  (Inferences)  │  Encrypted)  │
-└──────────────┴──────────────┴────────────────┴──────────────┘
+ ██████╗ █████╗ ██████╗ ██████╗ ██╗
+██╔════╝██╔══██╗██╔══██╗██╔══██╗██║
+██║     ███████║██████╔╝██████╔╝██║   // PROJECT CAPRICORN
+██║     ██╔══██║██╔═══╝ ██╔══██╗██║   LOCAL NPU RELIC ENGRAM · SM8845
+╚██████╗██║  ██║██║     ██║  ██║██║
+ ╚═════╝╚═╝  ╚═╝╚═╝     ╚═╝  ╚═╝╚═╝
 ```
 
-### 🎙️ Voice Interface
-- **Offline wake word** detection — say *"OpenDroid"* to activate
-- **Speech-to-text** for hands-free commands
-- **Text-to-speech** with ElevenLabs premium voice support
-
-### 🎨 Premium UI
-Built with **Jetpack Compose** featuring a futuristic glassmorphic design:
-- Deep navy (`#080C10`) + Neon green (`#00FF88`) color system
-- Pulsing audio orb animation during listening
-- Live latency benchmarks for each provider
-- Dark mode by default
-
-### 🎬 Meet OpenDroid in 3D
-
-<p align="center">
-  <img src="assets/gemini_generated_video_90af62cc.mp4" alt="OpenDroid 3D Greeting" width="400px">
-</p>
-
-<p align="center">
-  <em>OpenDroid saying hi — rendered in 3D!</em>
-</p>
-
-> **Note:** If the video doesn't play inline on GitHub, [click here to download and watch it](assets/gemini_generated_video_90af62cc.mp4).
-
-### 📸 Screenshots
-
-<p align="center">
-  <img src="assets/screenshot/Screenshot_20260528-234508_OpenDroid.png" alt="Chat Screen" width="220px">
-  &nbsp;&nbsp;
-  <img src="assets/screenshot/Screenshot_20260528-234521_OpenDroid.png" alt="Plan Engine" width="220px">
-  &nbsp;&nbsp;
-  <img src="assets/screenshot/Screenshot_20260528-234535_OpenDroid.png" alt="Persistent Memory" width="220px">
-  &nbsp;&nbsp;
-  <img src="assets/screenshot/Screenshot_20260528-234615_OpenDroid.png" alt="Set Alarm" width="220px">
-</p>
-
-<p align="center">
-  <em>Chat &bull; Plan Engine &bull; Memory System &bull; Alarm Control</em>
-</p>
+**CAPRI** (`evdroid`) is a local-first, NPU-accelerated Android system agent and Relic HUD built for Snapdragon flagships (tested on **Motorola Signature / Snapdragon 8 Gen 5 `SM8845`**).  
+It runs `Q4_0` GGUF and QAIRT models directly on the Qualcomm Hexagon NPU via **GenieX**, drives Android UIs through a **Reactive Observe → Act** Accessibility + Vision loop, and speaks in Capri's *Cyberpunk: Edgerunners 2* gestalt engram persona tuned for Kokoro **`af_sky`** neural TTS.
 
 ---
 
-## 🏗️ Architecture
+## Architecture
 
-Clean architecture with **Dagger-Hilt** dependency injection:
-
-```
-com.opendroid.ai
-│
-├── 🤖 accessibility/      App automators (WhatsApp, SMS, Calls)
-├── ⚡ actions/             60+ action executors across 10 modules
-├── 🧠 core/
-│   ├── agent/              AgentLoop, PlanManager, IntentClassifier, VisionEngine
-│   ├── llm/                13 LLM providers, fallback chain, prompt engine
-│   ├── memory/             4-tier memory system + notification intelligence
-│   ├── security/           Direct Keystore provider credentials + legacy plaintext migration
-│   ├── service/            Foreground service, notification listener, boot receiver
-│   └── voice/              Wake word, speech recognition, TTS engine
-│
-├── 💾 data/
-│   ├── db/                 Room database (7 DAOs, 7 entities, 3 migrations)
-│   ├── models/             Unified data models (Plan, Memory, ChatMessage)
-│   └── repository/         Repositories backed by Room & DataStore
-│
-├── 💉 di/                  Hilt modules (App, Database, LLM)
-└── 🎨 ui/
-    ├── theme/              Glassmorphic design system
-    ├── screens/            16 screens (Chat, Plan, Memory, Settings, etc.)
-    ├── viewmodel/          8 ViewModels
-    └── components/         Reusable Compose components
-```
+| Subsystem | Implementation | Purpose |
+| :--- | :--- | :--- |
+| **Primary NPU Engine** | `com.qualcomm.qti:geniex-android:0.12.0` (`GenieXProvider`) | Loads local `Q4_0` `.gguf` (`Qwen3-4B`, `MAI-UI-2B`) and `qairt` bundles on HTP NPU (`nCtx = 8192`, greedy `temperature = 0.0f` for JSON UI steps) |
+| **Fallback Chain** | `LiteRTLMProvider` → `CustomOpenAIProvider` → `GeminiProvider` / `OpenRouterProvider` | On-device LiteRT/AICore fallback, localhost/Tailscale nodes, and a single emergency cloud slot |
+| **Reactive UI Loop** | `ReactiveUiLoop` + `OpenDroidAccessibilityService` | Launches target app → dumps top 40 interactive nodes → picks **one** next action (`CLICK_NODE`, `CLICK_CONTENT_DESC`, `TYPE_INTO_NODE`, `PRESS_ENTER`, `SCROLL`, `DONE`) |
+| **Vision Fallback** | `takeScreenshotAndEncode()` + VLM | Captures screen when Accessibility tree has `< 3` nodes or stalls twice |
+| **Engram Memory** | 4-tier Room DB + Android Keystore `AES-256-GCM` | Working context, Long-Term Facts, Learned App Routines, and Encrypted Vault |
+| **Guardrails** | `AutoApprovalPolicy` (`YOLO` default) + `ActionSchema.neverAutoApprove` | Auto-runs safe system/app actions while pausing for mandatory confirmation before UPI/checkout/destructive steps |
+| **Voice (`af_sky`)** | `TextToSpeechEngine` + `SpeechRecognitionEngine` | Prefers `com.k2fsa.sherpa.onnx.tts.engine` (Kokoro `af_sky`, `pitch = 1.06f`, `rate = 1.14f`), strips markdown/JSON, falls back to local neural TTS |
 
 ---
 
-## 🔌 Supported LLM Providers
+## 4-Tab Relic HUD
 
-OpenDroid supports **13 LLM providers** with automatic failover:
-
-| Provider | Models | Type |
-|----------|--------|------|
-| 🟢 **Google Gemini** | Gemini 2.0 Flash, Pro, Nano | Cloud + On-device |
-| 🟣 **Anthropic Claude** | Claude Sonnet 4, Opus 4 | Cloud |
-| 🔵 **OpenAI** | GPT-4o, GPT-4.1, o3 | Cloud |
-| ⚡ **Groq** | LLaMA 3, Mixtral (ultra-fast) | Cloud |
-| 🔷 **DeepSeek** | DeepSeek V3, R1 | Cloud |
-| 🟠 **Mistral AI** | Mistral Large, Medium | Cloud |
-| 🌐 **OpenRouter** | 200+ models via unified API | Cloud |
-| 🤝 **Together AI** | Open-source model hosting | Cloud |
-| 🔴 **Cohere** | Command R+ | Cloud |
-| 🐙 **GitHub Copilot** | GPT-4.1, Claude via Copilot API | Cloud |
-| 🟩 **Opencode-Go** | Beam Free and other OpenCode Go models | Cloud |
-| 🏠 **Ollama** | Any local model (LLaMA, Phi, etc.) | Local |
-| 🔧 **Custom OpenAI** | Any OpenAI-compatible endpoint | Self-hosted |
-
-> **Smart Fallback**: If your primary provider fails, OpenDroid automatically tries the next available provider in the chain.
+- **LINK** (`CommandScreen`) — Distraction-free prompt stream, `CapriPerchSprite` live state (`IDLE` / `THINKING` / `ALERT`), `YOLO` guardrail chip, push-to-talk mic, and tabular `JetBrains Mono` NPU telemetry (`t/s`, `TTFT`, `RAM`).
+- **SHARD** (`ModelsScreen`) — Local `.gguf` / `.litertlm` / `.task` importer, `NPU / GPU / CPU` compute target & `llama_cpp / qairt` runtime toggles, and reorderable fallback chain.
+- **ENGRAM** (`MemoryScreen`) — Searchable 4-tier Room memory inspector + `Read & Remember` screen captures.
+- **RIG** (`SystemScreen`) — Accessibility, Shizuku, Notification, and Battery status rows, WebView Vision override, UPI guardrail toggle, Voice Audition (`af_sky`), and Floating Pill toggle.
 
 ---
 
-## ⚡️ Getting Started
+## Moto AI Hardware Key ADB Bindings
 
-### Prerequisites
-- **JDK 21** — not newer. The project compiles against Java 21 (`jvmToolchain(21)`). `gradle/gradle-daemon-jvm.properties`
-  makes `./gradlew` select an installed JDK 21 automatically, so you do not have to
-  change `JAVA_HOME` — but a JDK 21 must be installed.
-- **Android SDK 35** (Android 15)
-
-### Build & Install
+Bind the dedicated Moto AI hardware button on `ZD2232NCCT` directly to `CapriOverlayActivity` (`com.opendroid.aiagent.ACTION_CAPRI_HUD`):
 
 ```bash
-# Clone the repository
-git clone https://github.com/JMAN730/opendroid.git
-cd opendroid
+# Single press -> CAPRI // RELIC HUD
+adb -s ZD2232NCCT shell settings put system tap_app_quick_single "com.opendroid.aiagent/.CapriOverlayActivity"
 
-# Build debug APK
-./gradlew assembleDebug
+# Double press -> Remember current screen
+adb -s ZD2232NCCT shell settings put system tap_app_quick_double "com.opendroid.aiagent/.CapriOverlayActivity"
 
-# APK output location
-# → app/build/outputs/apk/debug/app-debug.apk
+# Press & hold -> Direct Voice Link
+adb -s ZD2232NCCT shell settings put system tap_app_quick_press_hold "com.opendroid.aiagent/.CapriOverlayActivity"
 ```
 
-### Required Permissions
-
-On first launch, OpenDroid will guide you through granting:
-
-| Permission | Why |
-|------------|-----|
-| 🔓 **Accessibility Service** | UI automation, screen reading, app control |
-| ⚙️ **Write Settings** | Toggle WiFi, Bluetooth, brightness |
-| 🎤 **Record Audio** | Wake word detection & voice commands |
-| 🔔 **Notification Access** | Smart notification reading & auto-reply |
-| 📱 **Post Notifications** | Foreground service status |
-
-### Configure LLM
-
-In **Settings**, add your API key for any supported provider. OpenDroid works best with:
-- **Gemini** (free tier available)
-- **Groq** (fastest inference)
-- **Ollama** (fully offline)
-
----
-
-## 🔒 Security
-
-Found a vulnerability? Please report it responsibly.
-See [SECURITY.md](docs/SECURITY.md) for details.
-
----
-
-## ⭐ Star History
-
-
-<a href="https://www.star-history.com/?repos=JMAN730%2Fopendroid&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=JMAN730/opendroid&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=JMAN730/opendroid&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=JMAN730/opendroid&type=date&legend=top-left" />
- </picture>
-</a>
- 
-
----
-
-## 📜 License
-
-```
-Copyright 2026 OpenDroid Contributors
-Last Updated: August 18, 2026
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+You can also trigger the HUD directly over ADB for testing:
+```bash
+adb -s ZD2232NCCT shell am start -a com.opendroid.aiagent.ACTION_CAPRI_HUD --es mode hud
 ```
 
-
 ---
 
-<p align="center">
-  Made with ❤️ by <a href="https://github.com/JMAN730"><strong>JMAN730</strong></a>
-</p>
+## Headless Build & Deploy
 
-<p align="center">
-  <a href="https://github.com/JMAN730/opendroid">⭐ Star this repo</a> if OpenDroid has helped you!
-</p>
+Requires **JDK 21** and **Android SDK 36** (`platform-tools`, `platforms/android-36`, `build-tools/36.0.0`):
+
+```bash
+# 1. Build debug APK
+./gradlew assembleDebug --no-daemon
+
+# 2. Install onto connected device
+adb -s ZD2232NCCT install -r app/build/outputs/apk/debug/app-debug.apk
+
+# 3. Push local Q4_0 GGUF into app-private GenieX storage
+adb -s ZD2232NCCT push ~/models/Qwen3-4B-Q4_0.gguf /sdcard/Download/Qwen3-4B-Q4_0.gguf
+adb -s ZD2232NCCT shell "mkdir -p /sdcard/Android/data/com.opendroid.aiagent/files/models/geniex && cp /sdcard/Download/Qwen3-4B-Q4_0.gguf /sdcard/Android/data/com.opendroid.aiagent/files/models/geniex/Qwen3-4B-Q4_0.gguf"
+```

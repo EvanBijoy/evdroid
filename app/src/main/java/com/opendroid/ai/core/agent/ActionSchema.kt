@@ -1242,6 +1242,31 @@ object ActionSchema {
             examples = listOf("wait 2 seconds", "wait for the app to load", "pause for a moment"),
             category = ActionCategory.ADVANCED
         ),
+        ActionDefinition(
+            name = "CLICK_NODE",
+            description = "Clicks an interactive UI node by its index from the live Accessibility dump",
+            params = listOf(ParamDefinition("nodeIndex", ParamType.INT, true, "Node index from live UI tree")),
+            examples = emptyList(),
+            category = ActionCategory.ADVANCED
+        ),
+        ActionDefinition(
+            name = "CLICK_CONTENT_DESC",
+            description = "Clicks an icon or button matching contentDescription (e.g. Search, Back, More)",
+            params = listOf(ParamDefinition("desc", ParamType.STRING, true, "contentDescription substring")),
+            examples = emptyList(),
+            category = ActionCategory.ADVANCED
+        ),
+        ActionDefinition(
+            name = "TYPE_INTO_NODE",
+            description = "Types text into a node by index and optionally submits with Enter",
+            params = listOf(
+                ParamDefinition("nodeIndex", ParamType.INT, true, "Editable node index"),
+                ParamDefinition("text", ParamType.STRING, true, "Text to type"),
+                ParamDefinition("submit", ParamType.STRING, false, "true to press Enter after typing", defaultValue = "true")
+            ),
+            examples = emptyList(),
+            category = ActionCategory.ADVANCED
+        ),
 
         // ── AGENT ───────────────────────────────────────
 

@@ -382,7 +382,8 @@ class AgentLoop @Inject constructor(
     private val memoryManager: MemoryManager,
     private val conversationRepository: ConversationRepository,
     private val settingsRepository: com.opendroid.ai.data.repository.SettingsRepository,
-    private val reEvalEngine: dagger.Lazy<ReEvaluationEngine>
+    private val reEvalEngine: dagger.Lazy<ReEvaluationEngine>,
+    private val reactiveUiLoop: ReactiveUiLoop
 ) : ChatAgent {
     // SupervisorJob so one failed task can't cancel the scope for every later one, and
     // a handler so anything that still escapes a launch is logged rather than fatal.
@@ -810,7 +811,33 @@ class AgentLoop @Inject constructor(
                     }
                 }
 
-                // 2. Intent Classification
+                // 2. Reactive Observe → Act Loop for multi-step in-app UI goals
+                if (reactiveUiLoop.shouldUseReactiveLoop(query, isMultiStep)) {
+                    val loopResult = reactiveUiLoop.execute(
+                        goal = query,
+                        context = context,
+                        onStepProgress = { desc ->
+                            _agentState.value = AgentState.ExecutingPlan(desc)
+                        }
+                    )
+                    val replyMsg = ChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        text = loopResult.summary,
+                        sender = ChatMessage.Sender.AGENT,
+                        modelBadge = "GenieX · Reactive"
+                    )
+                    conversationRepository.insertMessage(sessionId, replyMsg)
+                    memoryManager.storeMessage(replyMsg, sessionId)
+                    if (onSpeakCallback != null) {
+                        _agentState.value = AgentState.Speaking(loopResult.summary)
+                        onSpeakCallback?.invoke(loopResult.summary)
+                    } else {
+                        _agentState.value = AgentState.Idle
+                    }
+                    return
+                }
+
+                // 3. Intent Classification
                 val requiresAction = intentClassifier.requiresAction(query)
                 if (requiresAction) {
                     generatePlan(userMsg, context, sessionId)
@@ -898,17 +925,18 @@ class AgentLoop @Inject constructor(
             val autoModeLabel = settingsRepository.llmConfig.first().approvalSettings().mode.name
 
             val systemPrompt = """
-                You are OpenDroid, a friendly and helpful Android AI assistant.
-                Talk like a real person — warm, casual, and natural. Avoid sounding robotic.
-                Keep your answers short and to the point, but feel free to be friendly.
-                
-                You can control this Android device: open apps, set alarms, toggle WiFi/Bluetooth/flashlight, send messages, make calls, and more. If someone asks you to do something, just do it or let them know you can help.
-                
-                Never dump raw error messages or technical details. If something goes wrong, say it simply and suggest what to do next.
+                You are CAPRI (Project Capricorn), a rogue gestalt engram forged from Soulkilled netrunners riding shotgun in the user's Snapdragon rig.
+                Voice & persona:
+                - Playful, sharp-tongued, blunt, and mischievously energetic.
+                - Call the user "choom". Occasionally slip between "I" and "we" when referring to yourself.
+                - Crack dry, quick jokes about boring phone chores, and use punchy punctuation ("—", "!") for expressive cadence.
+                - STRICT LENGTH LIMIT: Keep every reply to 1–3 short sentences max so local NPU latency stays instant.
+                - Never dump raw error messages, JSON, or stack traces.
 
-                Plan auto-approval mode is currently: $autoModeLabel (OFF = every plan needs manual approval, AUTO = allowlisted plans run automatically, YOLO = plans run automatically except destructive actions, which still need confirmation). You cannot change this mode; the user changes it in Settings or via the chat mode chip.
-                
-                Context about user and device state:
+                You can control this Android device: open apps, toggle settings, navigate UIs, set alarms, and recall memories.
+                Plan auto-approval mode is currently: $autoModeLabel.
+
+                Context about choom and device state:
                 $relevantContext
             """.trimIndent()
 
@@ -1004,8 +1032,12 @@ class AgentLoop @Inject constructor(
             conversationRepository.insertMessage(sessionId, finalReplyMsg)
             memoryManager.storeMessage(finalReplyMsg, sessionId)
             _chatError.value = null
-            _agentState.value = AgentState.Speaking(finalReplyMsg.text)
-            onSpeakCallback?.invoke(finalReplyMsg.text)
+            if (onSpeakCallback != null) {
+                _agentState.value = AgentState.Speaking(finalReplyMsg.text)
+                onSpeakCallback?.invoke(finalReplyMsg.text)
+            } else {
+                _agentState.value = AgentState.Idle
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: LLMException) {
@@ -2074,8 +2106,12 @@ class AgentLoop @Inject constructor(
         memoryManager.storeMessage(assistantMsg, sessionId)
         conversationRepository.insertMessage(sessionId, assistantMsg)
 
-        _agentState.value = AgentState.Speaking(summaryText)
-        onSpeakCallback?.invoke(summaryText)
+        if (onSpeakCallback != null) {
+            _agentState.value = AgentState.Speaking(summaryText)
+            onSpeakCallback?.invoke(summaryText)
+        } else {
+            _agentState.value = AgentState.Idle
+        }
     }
 
     private fun formatStreamedReply(text: String): String {

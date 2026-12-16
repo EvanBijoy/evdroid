@@ -111,15 +111,11 @@ class OpenDroidService : Service() {
 
         mcpServer.start()
 
-        // Monitor floating button config to start/stop wake word detection dynamically
+        // Keep wake-word off by default so the mic only activates on explicit push-to-talk.
         serviceScope.launch {
             settingsRepository.llmConfig.collectLatest { config ->
                 showFloatingButton = config.showFloatingButton
-                if (showFloatingButton) {
-                    wakeWordDetector.stopListening()
-                } else {
-                    startWakeWordDetection()
-                }
+                wakeWordDetector.stopListening()
             }
         }
 
@@ -183,25 +179,10 @@ class OpenDroidService : Service() {
         speechRecognitionEngine.startListening(
             onResult = { query ->
                 agentLoop.processQuery(query, this)
-                // Resume wake word detection only if floating button is disabled
-                if (!showFloatingButton) {
-                    wakeWordDetector.startListening {
-                        textToSpeechEngine.speak("OpenDroid online.")
-                        startListeningForQuery()
-                    }
-                } else {
-                    agentLoop.setAgentState(AgentState.Idle)
-                }
+                agentLoop.setAgentState(AgentState.Idle)
             },
             onError = { _ ->
                 agentLoop.setAgentState(AgentState.Idle)
-                // Resume wake word detection only if floating button is disabled
-                if (!showFloatingButton) {
-                    wakeWordDetector.startListening {
-                        textToSpeechEngine.speak("OpenDroid online.")
-                        startListeningForQuery()
-                    }
-                }
             }
         )
     }
@@ -255,10 +236,10 @@ class OpenDroidService : Service() {
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "OpenDroid Agent Service",
+            "CAPRI // LINK Service",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps OpenDroid background agent alive"
+            description = "Keeps CAPRI local NPU engram and voice link ready"
         }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(channel)
@@ -266,8 +247,8 @@ class OpenDroidService : Service() {
 
     private fun createNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("OpenDroid Active")
-            .setContentText("Listening for wake word 'OpenDroid'")
+            .setContentTitle("CAPRI // LINK Active")
+            .setContentText("Local NPU engram standing by")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)

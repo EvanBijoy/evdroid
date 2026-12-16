@@ -20,7 +20,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 
-import com.opendroid.ai.core.llm.ClaudeModelCatalog
 import com.opendroid.ai.core.llm.ConnectionTestPlanner
 import com.opendroid.ai.core.llm.ConnectionTestState
 import com.opendroid.ai.core.llm.ImportLocalModelResult
@@ -30,7 +29,6 @@ import com.opendroid.ai.core.llm.ProviderCatalog
 import com.opendroid.ai.core.llm.ResponseFormat
 import com.opendroid.ai.core.llm.RetryPolicy
 import com.opendroid.ai.core.llm.error.SecretRegistry
-import com.opendroid.ai.data.models.resolveClaudeModelOrNull
 import com.opendroid.ai.data.models.selectedModelFor
 import android.content.Context
 import android.net.ConnectivityManager
@@ -316,31 +314,14 @@ class SettingsViewModel @Inject constructor(
                 val config = _llmConfig.value
                 val provider = config.activeProvider
 
-                // Migrate a legacy Claude selection regardless of cache state, so a
-                // migratable ID is never left persisted or treated as absent below.
-                // Live-fetched IDs (present in modelCache) are trusted the same as
-                // catalog entries — see resolveClaudeModelOrNull.
-                val isClaude = provider == "Anthropic Claude"
-                val claudeResolved = if (isClaude) config.resolveClaudeModelOrNull(config.activeModel) else null
-                val activeModel = if (isClaude) {
-                    if (claudeResolved != null && claudeResolved != config.activeModel) {
-                        updateActiveModel(claudeResolved, provider)
-                    }
-                    claudeResolved ?: config.activeModel
-                } else {
-                    config.activeModel
-                }
-                // Catalog+cache reject this ID: re-fetch so auto-selection can move
-                // onto a live model (or the catalog default) rather than leave a
-                // hand-edited / attacker-controlled string persisted.
-                val unsupportedClaudeModel = isClaude && config.activeModel.isNotBlank() && claudeResolved == null
+                val activeModel = config.activeModel
 
                 // Check cache time limit (1 hour) unless forced
                 val lastFetch = config.lastModelFetch[provider] ?: 0L
                 val cacheExists = config.modelCache[provider]?.isNotEmpty() == true
                 val cacheExpired = System.currentTimeMillis() - lastFetch > 60 * 60 * 1000
 
-                if (force || !cacheExists || cacheExpired || unsupportedClaudeModel) {
+                if (force || !cacheExists || cacheExpired) {
                     _modelsLoading.value = true
                     when (val outcome = modelFetcher.get().fetchModels(provider)) {
                         is ModelFetchOutcome.Success -> {
@@ -366,13 +347,7 @@ class SettingsViewModel @Inject constructor(
                             // Anthropic), not forced onto the catalog default.
                             val modelExists = models.any { it.id == activeModel }
                             if (!modelExists || activeModel.isBlank()) {
-                                val providerDefault = if (provider == "Anthropic Claude") {
-                                    models.find { it.id == ClaudeModelCatalog.defaultModelId }
-                                } else {
-                                    null
-                                }
-                                val recommended = providerDefault
-                                    ?: models.find { it.isRecommended }
+                                val recommended = models.find { it.isRecommended }
                                     ?: models.firstOrNull()
                                 // The fetch may finish after a provider switch, so name
                                 // the provider it was for rather than the active one.

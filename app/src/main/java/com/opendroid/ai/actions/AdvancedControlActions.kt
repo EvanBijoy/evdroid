@@ -72,8 +72,11 @@ class AdvancedControlActions @Inject constructor() {
         CloseAppAction(),
         ClickTextAction(),
         ClickIdAction(),
+        ClickNodeAction(),
+        ClickContentDescAction(),
         TypeTextAction(),
         TypeIdAction(),
+        TypeIntoNodeAction(),
         ScrollAction(),
         GetScreenTextAction(),
         ClickCoordinatesAction(),
@@ -458,6 +461,38 @@ class AdvancedControlActions @Inject constructor() {
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             val success = GenericAppAutomator.pressEnter()
             return ActionResult(success, if (success) "Submitted!" else "Couldn't find a focused field to submit.", null)
+        }
+    }
+
+    private class ClickNodeAction : Action {
+        override val name: String = "CLICK_NODE"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val idx = params["nodeIndex"]?.toIntOrNull()
+                ?: params["index"]?.toIntOrNull()
+                ?: return ActionResult(false, null, "nodeIndex parameter is missing")
+            val success = GenericAppAutomator.clickNode(idx)
+            return ActionResult(success, if (success) "Tapped node [$idx]!" else "Couldn't tap node [$idx].", null)
+        }
+    }
+
+    private class ClickContentDescAction : Action {
+        override val name: String = "CLICK_CONTENT_DESC"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val desc = params["desc"] ?: params["contentDesc"] ?: params["text"]
+                ?: return ActionResult(false, null, "desc parameter is missing")
+            val success = GenericAppAutomator.clickContentDesc(desc)
+            return ActionResult(success, if (success) "Tapped '$desc'!" else "Couldn't find '$desc'.", null)
+        }
+    }
+
+    private class TypeIntoNodeAction : Action {
+        override val name: String = "TYPE_INTO_NODE"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val idx = params["nodeIndex"]?.toIntOrNull() ?: params["index"]?.toIntOrNull() ?: 0
+            val text = params["text"] ?: params["content"] ?: return ActionResult(false, null, "text parameter is missing")
+            val submit = params["submit"]?.toBooleanStrictOrNull() ?: true
+            val success = GenericAppAutomator.typeIntoNode(idx, text, submit)
+            return ActionResult(success, if (success) "Typed '$text' into node [$idx]!" else "Couldn't type into node [$idx].", null)
         }
     }
 

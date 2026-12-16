@@ -82,4 +82,16 @@ object GenericAppAutomator {
         val service = OpenDroidAccessibilityService.getInstance() ?: return false
         return service.clickCoordinates(x, y)
     }
+
+    suspend fun clickNode(nodeIndex: Int): Boolean = retryUntilTimeout {
+        OpenDroidAccessibilityService.getInstance()?.clickNode(nodeIndex) == true
+    }
+
+    suspend fun clickContentDesc(desc: String): Boolean = retryUntilTimeout {
+        OpenDroidAccessibilityService.getInstance()?.clickContentDesc(desc) == true
+    }
+
+    suspend fun typeIntoNode(nodeIndex: Int, content: String, submit: Boolean = true): Boolean = retryUntilTimeout {
+        OpenDroidAccessibilityService.getInstance()?.typeIntoNode(nodeIndex, content, submit) == true
+    }
 }

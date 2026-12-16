@@ -55,13 +55,7 @@ object ConnectionTestPlanner {
         val provider = ProviderCatalog.canonicalName(providerName)
         val model = config.selectedModelFor(provider)
         when (provider) {
-            "Ollama" -> if (config.ollamaUrl.isBlank()) {
-                return ConnectionTestState.ConfigMissing(provider, LLMError.RequestInvalid, 0L)
-            }
-            "Copilot API" -> if (config.copilotUrl.isBlank()) {
-                return ConnectionTestState.ConfigMissing(provider, LLMError.RequestInvalid, 0L)
-            }
-            "Custom OpenAI Compatible" -> {
+            ProviderCatalog.CUSTOM_OPENAI -> {
                 if (config.customEndpoints[provider].isNullOrBlank()) {
                     return ConnectionTestState.ConfigMissing(provider, LLMError.RequestInvalid, 0L)
                 }
@@ -70,7 +64,7 @@ object ConnectionTestPlanner {
                 }
             }
             else -> if (ProviderCatalog.requiresApiKey(provider) &&
-                !(provider == "Google Gemini" && model == "gemini-nano") &&
+                !(provider == ProviderCatalog.GEMINI && model == "gemini-nano") &&
                 config.apiKeys[provider].isNullOrBlank()
             ) {
                 return ConnectionTestState.ConfigMissing(provider, LLMError.AuthMissing, 0L)
@@ -90,13 +84,9 @@ object ConnectionTestPlanner {
         val withKey = candidate.apiKeys[provider]
             ?.let { key -> saved.copy(apiKeys = saved.apiKeys + (provider to key)) }
             ?: saved
-        return when (provider) {
-            "Ollama" -> withKey.copy(ollamaUrl = candidate.ollamaUrl)
-            "Copilot API" -> withKey.copy(copilotUrl = candidate.copilotUrl)
-            else -> candidate.customEndpoints[provider]
-                ?.let { url -> withKey.copy(customEndpoints = withKey.customEndpoints + (provider to url)) }
-                ?: withKey
-        }
+        return candidate.customEndpoints[provider]
+            ?.let { url -> withKey.copy(customEndpoints = withKey.customEndpoints + (provider to url)) }
+            ?: withKey
     }
 
     fun fromException(

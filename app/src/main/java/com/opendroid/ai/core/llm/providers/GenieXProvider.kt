@@ -1,0 +1,556 @@
+package com.opendroid.ai.core.llm.providers
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Environment
+import android.util.Log
+import com.geniex.sdk.GenieXSdk
+import com.geniex.sdk.LlmWrapper
+import com.geniex.sdk.ModelManagerWrapper
+import com.geniex.sdk.bean.ChatMessage as GenieChatMessage
+import com.geniex.sdk.bean.ComputeUnitValue
+import com.geniex.sdk.bean.GenerationConfig
+import com.geniex.sdk.bean.LlmCreateInput
+import com.geniex.sdk.bean.LlmStreamResult
+import com.geniex.sdk.bean.ModelConfig
+import com.geniex.sdk.bean.ProfilingData
+import com.geniex.sdk.bean.RuntimeIdValue
+import com.geniex.sdk.bean.SamplerConfig
+import com.opendroid.ai.core.agent.ActionCategory
+import com.opendroid.ai.core.agent.ActionSchema
+import com.opendroid.ai.core.llm.LLMProvider
+import com.opendroid.ai.core.llm.LLMRequest
+import com.opendroid.ai.core.llm.LLMResponse
+import com.opendroid.ai.core.llm.RequestPurpose
+import com.opendroid.ai.core.llm.ResponseFormat
+import com.opendroid.ai.core.llm.error.LLMErrorMapper
+import com.opendroid.ai.data.models.ChatMessage
+import com.opendroid.ai.data.models.selectedModelFor
+import com.opendroid.ai.data.repository.SettingsRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+
+enum class GenieXComputeTarget(val label: String, val sdkValue: String?) {
+    NPU("NPU", null), // compute_unit = null lets GenieX HTP NPU default kick in
+    GPU("GPU", ComputeUnitValue.GPU.value),
+    CPU("CPU", ComputeUnitValue.CPU.value)
+}
+
+enum class GenieXRuntime(val label: String, val sdkValue: String) {
+    LLAMA_CPP("llama_cpp", RuntimeIdValue.LLAMA_CPP.value ?: "llama_cpp"),
+    QAIRT("qairt", RuntimeIdValue.QAIRT.value ?: "qairt")
+}
+
+data class GenieXModelSettings(
+    val runtime: GenieXRuntime = GenieXRuntime.LLAMA_CPP,
+    val computeTarget: GenieXComputeTarget = GenieXComputeTarget.NPU,
+    val nCtx: Int = 4096
+)
+
+data class GenieXTelemetry(
+    val activeModelId: String? = null,
+    val runtime: GenieXRuntime = GenieXRuntime.LLAMA_CPP,
+    val computeTarget: GenieXComputeTarget = GenieXComputeTarget.NPU,
+    val tokensPerSec: Double = 0.0,
+    val ttftMs: Double = 0.0,
+    val ramMb: Long = 0L,
+    val chipset: String = "Unknown"
+)
+
+/**
+ * Primary on-device LLM provider backed by Qualcomm GenieX (com.qualcomm.qti:geniex-android:0.12.0).
+ *
+ * Supports local Q4_0 .gguf models (e.g. Qwen3-4B, MAI-UI-2B) from /sdcard/Download or
+ * app-private storage, as well as Qualcomm AI Hub QAIRT bundles.
+ *
+ * All native JNI / HTP driver errors are caught gracefully so any SoC mismatch fails over
+ * cleanly to the next configured provider without crashing the process.
+ */
+@Singleton
+class GenieXProvider @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val settingsRepository: SettingsRepository
+) : LLMProvider {
+
+    companion object {
+        private const val TAG = "GenieXProvider"
+        const val DEFAULT_N_CTX = 8192
+    }
+
+    override val name: String = "GenieX (On-device)"
+    override val availableModels: List<String>
+        get() = discoverLocalModelFiles().map { it.name }.ifEmpty {
+            listOf("Qwen3-4B-Q4_0.gguf", "MAI-UI-2B-Q4_0.gguf")
+        }
+
+    private val mutex = Mutex()
+    private val sdkInitialized = AtomicBoolean(false)
+    private var loadedWrapper: LlmWrapper? = null
+    private var loadedKey: String? = null
+
+    private val perModelSettings = mutableMapOf<String, GenieXModelSettings>()
+
+    private val _telemetry = MutableStateFlow(GenieXTelemetry())
+    val telemetry: StateFlow<GenieXTelemetry> = _telemetry.asStateFlow()
+
+    fun getModelSettings(modelId: String): GenieXModelSettings =
+        perModelSettings[modelId] ?: defaultSettingsFor(modelId)
+
+    fun updateModelSettings(modelId: String, settings: GenieXModelSettings) {
+        perModelSettings[modelId] = settings.copy(nCtx = settings.nCtx.coerceIn(512, 32768))
+    }
+
+    private fun defaultSettingsFor(modelId: String): GenieXModelSettings {
+        val isQairt = modelId.endsWith(".qairt", ignoreCase = true) ||
+            File(resolveModelPath(modelId) ?: "").isDirectory
+        return GenieXModelSettings(
+            runtime = if (isQairt) GenieXRuntime.QAIRT else GenieXRuntime.LLAMA_CPP,
+            computeTarget = GenieXComputeTarget.NPU,
+            nCtx = DEFAULT_N_CTX
+        )
+    }
+
+    fun discoverLocalModelFiles(): List<File> {
+        val candidates = mutableListOf<File>()
+        val dirs = listOfNotNull(
+            File(context.getExternalFilesDir(null), "models/geniex"),
+            File(context.filesDir, "models/geniex"),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        )
+        for (dir in dirs) {
+            if (!dir.exists() || !dir.isDirectory) continue
+            dir.listFiles()?.forEach { file ->
+                val lower = file.name.lowercase()
+                if (file.isFile && lower.endsWith(".gguf")) {
+                    candidates += file
+                } else if (file.isDirectory && (lower.contains("qairt") || File(file, "genie_config.json").exists())) {
+                    candidates += file
+                }
+            }
+        }
+        return candidates.distinctBy { it.absolutePath }.sortedBy { it.name }
+    }
+
+    private fun resolveModelPath(modelId: String): String {
+        val direct = File(modelId)
+        if (direct.exists()) return direct.absolutePath
+        return discoverLocalModelFiles()
+            .firstOrNull { it.name.equals(modelId, ignoreCase = true) || it.nameWithoutExtension.equals(modelId, ignoreCase = true) }
+            ?.absolutePath
+            ?: ""
+    }
+
+    override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            if (discoverLocalModelFiles().isEmpty()) return@withContext false
+            ensureSdkInitialized()
+        } catch (t: Throwable) {
+            Log.w(TAG, "GenieX unavailable on this device: ${t.message}")
+            false
+        }
+    }
+
+    private suspend fun ensureSdkInitialized(): Boolean = withContext(Dispatchers.IO) {
+        if (sdkInitialized.get()) return@withContext true
+        try {
+            val storageRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "models/geniex").apply { mkdirs() }
+            val instance = GenieXSdk.getInstance()
+            val initOk = suspendCancellableCoroutine { cont ->
+                instance.init(context.applicationContext, object : GenieXSdk.InitCallback {
+                    override fun onSuccess() {
+                        if (cont.isActive) cont.resume(true)
+                    }
+
+                    override fun onFailure(error: String) {
+                        Log.w(TAG, "GenieXSdk init failed: $error")
+                        if (cont.isActive) cont.resume(false)
+                    }
+                })
+            }
+            if (!initOk) {
+                Log.w(TAG, "GenieXSdk init returned failure; attempting manual plugin registration")
+                runCatching { instance.registerPlugin(GenieXSdk.PLUGIN_ID_LLAMA_CPP) }
+                runCatching { instance.registerPlugin(GenieXSdk.PLUGIN_ID_QAIRT) }
+            }
+            val mmResult = ModelManagerWrapper.init(storageRoot.absolutePath)
+            if (mmResult.isFailure) {
+                Log.w(TAG, "ModelManagerWrapper.init failed: ${mmResult.exceptionOrNull()?.message}")
+            }
+            val chipset = runCatching { ModelManagerWrapper.detectChipset(false) }.getOrNull() ?: "Unknown"
+            _telemetry.value = _telemetry.value.copy(chipset = chipset)
+            sdkInitialized.set(true)
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "Native GenieX SDK initialization failed (HTP/JNI mismatch?)", t)
+            false
+        }
+    }
+
+    private suspend fun getOrLoadWrapper(modelId: String): LlmWrapper = mutex.withLock {
+        val modelPath = resolveModelPath(modelId).takeIf { it.isNotBlank() }
+            ?: throw LLMErrorMapper.fromThrowable(name, modelId, IllegalStateException("Local model not found: $modelId"))
+        val settings = getModelSettings(modelId)
+        val key = "$modelPath|${settings.runtime.sdkValue}|${settings.computeTarget.sdkValue}|${settings.nCtx}"
+
+        loadedWrapper?.let { existing ->
+            if (loadedKey == key) return@withLock existing
+            runCatching { existing.close() }
+            loadedWrapper = null
+            loadedKey = null
+        }
+
+        if (!ensureSdkInitialized()) {
+            throw LLMErrorMapper.fromThrowable(name, modelId, IllegalStateException("GenieX native runtime failed to initialize on this SoC"))
+        }
+
+        val modelConfig = ModelConfig().apply {
+            nCtx = settings.nCtx
+        }
+        val createInput = LlmCreateInput(
+            model_path = modelPath,
+            tokenizer_path = null,
+            config = modelConfig,
+            runtime_id = settings.runtime.sdkValue,
+            compute_unit = settings.computeTarget.sdkValue
+        )
+
+        val buildResult = try {
+            LlmWrapper.builder()
+                .llmCreateInput(createInput)
+                .dispatcher(Dispatchers.IO)
+                .build()
+        } catch (t: Throwable) {
+            throw LLMErrorMapper.fromThrowable(name, modelId, t)
+        }
+
+        val wrapper = buildResult.getOrElse { err ->
+            throw LLMErrorMapper.fromThrowable(name, modelId, err)
+        }
+        loadedWrapper = wrapper
+        loadedKey = key
+        _telemetry.value = _telemetry.value.copy(
+            activeModelId = modelId,
+            runtime = settings.runtime,
+            computeTarget = settings.computeTarget,
+            ramMb = readProcessRamMb()
+        )
+        wrapper
+    }
+
+    override suspend fun complete(request: LLMRequest): LLMResponse = withContext(Dispatchers.IO) {
+        val sb = StringBuilder()
+        var lastProfile: ProfilingData? = null
+        streamInternal(request) { profile -> lastProfile = profile }
+            .collect { sb.append(it) }
+
+        val content = sb.toString().let { raw ->
+            if (request.responseFormat == com.opendroid.ai.core.llm.ResponseFormat.JSON) {
+                raw.trim()
+                    .removePrefix("```json")
+                    .removePrefix("```")
+                    .removeSuffix("```")
+                    .trim()
+            } else {
+                raw
+            }
+        }
+        if (content.isBlank()) {
+            throw LLMErrorMapper.malformed(name, request.model.orEmpty(), transient = true)
+        }
+        Log.d(TAG, "complete(format=${request.responseFormat}) -> ${content.take(200)}")
+        val profile = lastProfile
+        LLMResponse(
+            content = content,
+            tokensUsed = ((profile?.totalPromptTokens ?: 0L) + (profile?.generatedTokens ?: 0L)).toInt(),
+            model = request.model ?: "GenieX",
+            provider = name,
+            latencyMs = (profile?.ttftMs ?: 0.0).toLong() + (profile?.decodeTimeMs ?: 0.0).toLong()
+        )
+    }
+
+    override fun streamComplete(request: LLMRequest): Flow<String> = streamInternal(request, null)
+
+    private fun streamInternal(
+        request: LLMRequest,
+        onProfile: ((ProfilingData) -> Unit)?
+    ): Flow<String> = flow {
+        val config = settingsRepository.llmConfig.first()
+        val modelId = request.model ?: config.selectedModelFor(name).ifBlank {
+            availableModels.first()
+        }
+
+        val wrapper = try {
+            getOrLoadWrapper(modelId)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            throw LLMErrorMapper.fromThrowable(name, modelId, t)
+        }
+
+        val isQwen3 = modelId.contains("qwen3", ignoreCase = true)
+        val systemText = buildString {
+            if (request.purpose == RequestPurpose.PLANNING) {
+                append(buildCompactOnDevicePlanningPrompt(request.memoryContext))
+            } else {
+                append(request.systemPrompt)
+                if (request.responseFormat == ResponseFormat.JSON) {
+                    if (isNotEmpty()) append("\n")
+                    append("Respond with ONLY valid raw JSON. Do not include markdown fences or conversational text.")
+                }
+            }
+            if (isQwen3 && !this.contains("/no_think")) {
+                if (isNotEmpty()) append("\n")
+                append("/no_think")
+            }
+        }
+        val genieMessages = buildList {
+            if (systemText.isNotBlank()) {
+                add(GenieChatMessage("system", systemText, emptyList(), null, null, null))
+            }
+            request.messages.forEach { msg ->
+                val role = if (msg.sender == ChatMessage.Sender.USER) "user" else "assistant"
+                add(GenieChatMessage(role, msg.text, emptyList(), null, null, null))
+            }
+        }.toTypedArray()
+
+        val formattedPrompt = try {
+            val tpl = wrapper.applyChatTemplate(genieMessages, null, true, false, false)
+            tpl.getOrNull()?.formattedText ?: buildFallbackPrompt(request)
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyChatTemplate failed, using fallback prompt: ${t.message}")
+            buildFallbackPrompt(request)
+        }
+
+        val genConfig = GenerationConfig().apply {
+            maxTokens = request.maxTokens.coerceAtLeast(512)
+            stopWords = arrayOf("<|im_end|>", "<|endoftext|>")
+            stopCount = 2
+            samplerConfig = SamplerConfig().apply {
+                if (request.responseFormat == ResponseFormat.JSON) {
+                    temperature = 0.0f
+                    topK = 1
+                    seed = 42
+                } else {
+                    temperature = request.temperature
+                }
+            }
+        }
+        val thinkFilter = ThinkTagStreamFilter()
+        try {
+            runCatching { wrapper.reset() }
+            wrapper.generateStreamFlow(formattedPrompt, null, null, 0, genConfig).collect { event ->
+                when (event) {
+                    is LlmStreamResult.Token -> {
+                        val cleaned = thinkFilter.push(event.text)
+                        if (cleaned.isNotEmpty()) emit(cleaned)
+                    }
+                    is LlmStreamResult.Completed -> {
+                        val tail = thinkFilter.flush()
+                        if (tail.isNotEmpty()) emit(tail)
+                        val p = event.profile
+                        onProfile?.invoke(p)
+                        _telemetry.value = _telemetry.value.copy(
+                            activeModelId = modelId,
+                            tokensPerSec = p.decodingSpeed,
+                            ttftMs = p.ttftMs,
+                            ramMb = readProcessRamMb()
+                        )
+                    }
+                    is LlmStreamResult.Error -> {
+                        throw LLMErrorMapper.fromThrowable(name, modelId, event.throwable)
+                    }
+                }
+            }
+        } catch (c: CancellationException) {
+            runCatching { wrapper.stopStream() }
+            throw c
+        } catch (t: Throwable) {
+            throw LLMErrorMapper.fromThrowable(name, modelId, t)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun buildCompactOnDevicePlanningPrompt(memoryContext: String): String {
+        val compactActions = ActionSchema.ALL_ACTIONS
+            .filter { it.category != ActionCategory.SOCIAL }
+            .joinToString("\n") { def ->
+                val params = def.params.joinToString(", ") { it.name }
+                "${def.name}($params)"
+            }
+        return buildString {
+            appendLine("You are OpenDroid, an Android action planner. Output ONLY valid raw JSON (no markdown, no prose).")
+            appendLine("Allowed actions:")
+            appendLine(compactActions)
+            appendLine()
+            appendLine("Rule: If the user asks to open an app AND search/type/message inside it, output ALL steps (never stop at just OPEN_APP).")
+            appendLine("Output format (every step MUST have stepId, order, description, action, params):")
+            appendLine("""{"goal":"short goal","estimatedDuration":"5s","estimatedSteps":2,"steps":[{"stepId":"s1","order":1,"description":"step desc","action":"ACTION_NAME","params":{"key":"val"}}]}""")
+            appendLine("Examples:")
+            appendLine("""User: open reddit and search open droid -> {"goal":"Open Reddit and search open droid","estimatedDuration":"6s","estimatedSteps":4,"steps":[{"stepId":"s1","order":1,"description":"Open Reddit","action":"OPEN_APP","params":{"appName":"Reddit"}},{"stepId":"s2","order":2,"description":"Tap search","action":"CLICK_TEXT","params":{"text":"Search"}},{"stepId":"s3","order":3,"description":"Type search query","action":"TYPE_TEXT","params":{"searchText":"Search","content":"open droid"}},{"stepId":"s4","order":4,"description":"Submit search","action":"PRESS_ENTER","params":{}}]}""")
+            appendLine("""User: send hi to mom on whatsapp -> {"goal":"Send WhatsApp message to mom","estimatedDuration":"3s","estimatedSteps":1,"steps":[{"stepId":"s1","order":1,"description":"Send WhatsApp to mom","action":"SEND_WHATSAPP","params":{"contact":"mom","message":"hi"}}]}""")
+            if (memoryContext.isNotBlank()) {
+                appendLine()
+                appendLine("Context:")
+                appendLine(memoryContext.take(600))
+            }
+        }
+    }
+
+    private fun buildFallbackPrompt(request: LLMRequest): String = buildString {
+        if (request.systemPrompt.isNotBlank()) {
+            append("<|im_start|>system\n").append(request.systemPrompt).append("<|im_end|>\n")
+        }
+        request.messages.forEach { msg ->
+            val role = if (msg.sender == ChatMessage.Sender.USER) "user" else "assistant"
+            append("<|im_start|>").append(role).append("\n")
+            append(msg.text).append("<|im_end|>\n")
+        }
+        append("<|im_start|>assistant\n")
+    }
+
+    private fun readProcessRamMb(): Long {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0L
+        val info = am.getProcessMemoryInfo(intArrayOf(android.os.Process.myPid())).firstOrNull() ?: return 0L
+        return info.totalPss / 1024L
+    }
+
+    fun release() {
+        runCatching { loadedWrapper?.close() }
+        loadedWrapper = null
+        loadedKey = null
+    }
+}
+
+/**
+ * Strips `<think>...</think>` blocks (including unmatched `</think>` when the chat template
+ * opens `<think>` in the prompt) and special chat tokens (`<|im_start|>`, `<|im_end|>`,
+ * `<|endoftext|>`) from streaming token output.
+ */
+private class ThinkTagStreamFilter {
+    private val buffer = StringBuilder()
+    private var insideThink = false
+    private var trimLeadingWhitespace = true
+    private var seenVisibleOutput = false
+
+    fun push(chunk: String): String {
+        if (chunk.isEmpty()) return ""
+        val sanitized = chunk
+            .replace("<|im_end|>", "")
+            .replace("<|endoftext|>", "")
+        if (sanitized.isEmpty()) return ""
+
+        // If the model starts generating the next turn (<|im_start|>user...), ignore it.
+        if (seenVisibleOutput && sanitized.contains("<|im_start|>")) {
+            val before = sanitized.substringBefore("<|im_start|>")
+            return emitVisible(before)
+        }
+
+        buffer.append(sanitized.replace("<|im_start|>", ""))
+        val out = StringBuilder()
+
+        while (buffer.isNotEmpty()) {
+            if (insideThink) {
+                val closeIdx = buffer.indexOf("</think>")
+                if (closeIdx >= 0) {
+                    buffer.delete(0, closeIdx + "</think>".length)
+                    insideThink = false
+                    trimLeadingWhitespace = true
+                } else {
+                    if (buffer.length > 7) {
+                        buffer.delete(0, buffer.length - 7)
+                    }
+                    break
+                }
+            } else {
+                val closeIdx = buffer.indexOf("</think>")
+                val openIdx = buffer.indexOf("<think>")
+                if (closeIdx >= 0 && (openIdx < 0 || closeIdx < openIdx)) {
+                    // Template opened <think> in prompt: drop everything up to and including </think>
+                    buffer.delete(0, closeIdx + "</think>".length)
+                    trimLeadingWhitespace = true
+                    continue
+                }
+                if (openIdx >= 0) {
+                    if (openIdx > 0) {
+                        out.append(emitVisible(buffer.substring(0, openIdx)))
+                    }
+                    buffer.delete(0, openIdx + "<think>".length)
+                    insideThink = true
+                } else {
+                    // Hold up to 8 chars if buffer ends with a partial "<think>" or "</think>" prefix
+                    val partialLen = maxOf(
+                        partialPrefixLen(buffer, "<think>"),
+                        partialPrefixLen(buffer, "</think>")
+                    )
+                    // Also hold a short initial window (<= 16 chars) before first visible emit
+                    // so "\n\n</think>\n\n" at stream start is stripped before rendering.
+                    if (!seenVisibleOutput && buffer.length < 16) {
+                        break
+                    }
+                    val safeLen = buffer.length - partialLen
+                    if (safeLen > 0) {
+                        out.append(emitVisible(buffer.substring(0, safeLen)))
+                        buffer.delete(0, safeLen)
+                    }
+                    break
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    fun flush(): String {
+        if (insideThink) {
+            buffer.clear()
+            return ""
+        }
+        val closeIdx = buffer.indexOf("</think>")
+        if (closeIdx >= 0) {
+            buffer.delete(0, closeIdx + "</think>".length)
+            trimLeadingWhitespace = true
+        }
+        val rem = emitVisible(buffer.toString())
+        buffer.clear()
+        return rem
+    }
+
+    private fun emitVisible(text: String): String {
+        val result = if (trimLeadingWhitespace) text.trimStart() else text
+        if (result.isNotEmpty()) {
+            trimLeadingWhitespace = false
+            seenVisibleOutput = true
+        }
+        return result
+    }
+
+    private fun partialPrefixLen(sb: CharSequence, tag: String): Int {
+        val maxCheck = minOf(sb.length, tag.length - 1)
+        for (len in maxCheck downTo 1) {
+            var match = true
+            for (i in 0 until len) {
+                if (sb[sb.length - len + i] != tag[i]) {
+                    match = false
+                    break
+                }
+            }
+            if (match) return len
+        }
+        return 0
+    }
+}

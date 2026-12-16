@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId "com.opendroid.aiagent"
-        minSdk 26
+        minSdk 27
         targetSdk 36
         versionCode 10
         versionName "1.0.9"
@@ -129,6 +129,9 @@ android {
     packaging {
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     lint {
@@ -261,6 +264,9 @@ dependencies {
 
     // LiteRT-LM: On-device LLM inference fallback (no AI Core dependency)
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.14.0'
+
+    // Qualcomm GenieX: Primary on-device NPU/GPU/CPU inference (GGUF + QAIRT)
+    implementation 'com.qualcomm.qti:geniex-android:0.12.0'
 
     // Testing
     testImplementation 'junit:junit:4.13.2'

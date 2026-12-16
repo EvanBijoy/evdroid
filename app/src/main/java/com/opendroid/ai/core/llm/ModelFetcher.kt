@@ -2,7 +2,6 @@ package com.opendroid.ai.core.llm
 
 import android.util.Log
 import com.opendroid.ai.core.llm.OnDeviceModelRegistry
-import com.opendroid.ai.core.llm.providers.OpencodeGoProtocol
 import com.opendroid.ai.core.util.UrlUtils
 import com.opendroid.ai.data.repository.SettingsRepository
 import kotlinx.coroutines.Dispatchers
@@ -63,71 +62,12 @@ class ModelFetcher @Inject constructor(
 
         try {
             when (ProviderCatalog.canonicalName(provider)) {
-                "Anthropic Claude" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    val page = getJson(
-                        url = "https://api.anthropic.com/v1/models?limit=1000",
-                        headers = mapOf(
-                            "x-api-key" to apiKey,
-                            "anthropic-version" to "2023-06-01"
-                        )
-                    )
-                    ModelFetchOutcome.Success(ModelListParsers.anthropic(page, provider))
-                }
-
-                "Google Gemini" -> {
+                ProviderCatalog.GEMINI -> {
                     apiKey ?: return@withContext needsKey(provider)
                     ModelFetchOutcome.Success(fetchGemini(apiKey, provider))
                 }
 
-                "OpenAI" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    ModelFetchOutcome.Success(
-                        openAiStyle("https://api.openai.com/v1/models", apiKey, provider)
-                    )
-                }
-
-                "Groq" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    ModelFetchOutcome.Success(
-                        openAiStyle("https://api.groq.com/openai/v1/models", apiKey, provider)
-                    )
-                }
-
-                "Mistral AI" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    ModelFetchOutcome.Success(
-                        openAiStyle("https://api.mistral.ai/v1/models", apiKey, provider)
-                    )
-                }
-
-                "Together AI" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    ModelFetchOutcome.Success(
-                        openAiStyle("https://api.together.xyz/v1/models", apiKey, provider)
-                    )
-                }
-
-                "DeepSeek" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    ModelFetchOutcome.Success(
-                        openAiStyle("https://api.deepseek.com/models", apiKey, provider)
-                    )
-                }
-
-                "Opencode-Go" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    // The Go gateway requires the agent and session headers on
-                    // discovery too, and lists models under a different path
-                    // than its chat-completions endpoint.
-                    val page = getJson(
-                        url = OpencodeGoProtocol.MODELS_URL,
-                        headers = OpencodeGoProtocol.headers(apiKey)
-                    )
-                    ModelFetchOutcome.Success(ModelListParsers.openAiStyle(page, provider))
-                }
-
-                "OpenRouter" -> {
+                ProviderCatalog.OPENROUTER -> {
                     // OpenRouter lists its catalog anonymously; a key only personalizes it.
                     val page = getJson(
                         url = "https://openrouter.ai/api/v1/models",
@@ -136,37 +76,7 @@ class ModelFetcher @Inject constructor(
                     ModelFetchOutcome.Success(ModelListParsers.openRouter(page, provider))
                 }
 
-                "Cohere" -> {
-                    apiKey ?: return@withContext needsKey(provider)
-                    val page = getJson(
-                        url = "https://api.cohere.com/v1/models?page_size=1000",
-                        headers = mapOf("Authorization" to "Bearer $apiKey")
-                    )
-                    ModelFetchOutcome.Success(ModelListParsers.cohere(page, provider))
-                }
-
-                "Ollama" -> {
-                    val baseUrl = UrlUtils.formatBaseUrl(config.ollamaUrl, "")
-                    if (baseUrl.isEmpty()) {
-                        return@withContext ModelFetchOutcome.NeedsCredentials(
-                            "Set the Ollama server URL to load its installed models."
-                        )
-                    }
-                    val page = getJson(url = "$baseUrl/api/tags", headers = emptyMap())
-                    ModelFetchOutcome.Success(ModelListParsers.ollama(page, provider))
-                }
-
-                "Copilot API" -> {
-                    val baseUrl = UrlUtils.formatBaseUrl(config.copilotUrl, "")
-                    if (baseUrl.isEmpty()) {
-                        return@withContext ModelFetchOutcome.NeedsCredentials(
-                            "Set the Copilot API endpoint to load its models."
-                        )
-                    }
-                    ModelFetchOutcome.Success(openAiStyle(modelsUrl(baseUrl), apiKey, provider))
-                }
-
-                "Custom OpenAI Compatible" -> {
+                ProviderCatalog.CUSTOM_OPENAI -> {
                     val customUrl = config.customEndpoints[provider]?.trim().orEmpty()
                     if (customUrl.isEmpty()) {
                         return@withContext ModelFetchOutcome.NeedsCredentials(
@@ -175,6 +85,14 @@ class ModelFetcher @Inject constructor(
                     }
                     val baseUrl = UrlUtils.formatBaseUrl(customUrl, "")
                     ModelFetchOutcome.Success(openAiStyle(customModelsUrl(baseUrl), apiKey, provider))
+                }
+
+                ProviderCatalog.GENIEX -> {
+                    ModelFetchOutcome.Success(
+                        listOf("Qwen3-4B-Q4_0.gguf", "MAI-UI-2B-Q4_0.gguf").map { id ->
+                            AIModel(id = id, displayName = id, provider = provider, isRecommended = true)
+                        }
+                    )
                 }
 
                 ProviderCatalog.ON_DEVICE -> {
@@ -345,16 +263,12 @@ internal object ModelListParsers {
         for (i in 0 until data.length()) {
             val obj = data.optJSONObject(i) ?: continue
             val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
-            val spec = ClaudeModelCatalog.specFor(id)
             list.add(
                 AIModel(
                     id = id,
-                    displayName = spec?.displayName ?: obj.optString("display_name").takeIf { it.isNotBlank() }
+                    displayName = obj.optString("display_name").takeIf { it.isNotBlank() }
                         ?: formatModelName(id),
-                    provider = provider,
-                    isRecommended = spec?.isRecommended ?: false,
-                    isPremium = spec?.isPremium ?: false,
-                    isFree = spec?.isFree ?: false
+                    provider = provider
                 )
             )
         }

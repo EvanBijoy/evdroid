@@ -275,6 +275,13 @@ object AliasResolver {
         "play", "book", "order", "remind"
     )
 
+    private val compoundIntentRegexes = compoundIntentWords.map { word ->
+        Regex("""\b${Regex.escape(word)}\b""")
+    }
+
+    private fun hasCompoundIntentWord(text: String): Boolean =
+        compoundIntentRegexes.any { it.containsMatchIn(text) }
+
     /** "can you take a screenshot?" is a command, not a question about the device. */
     private val politeRequestPrefix = Regex("""^(?:can|could|would|will)\s+you\s+""", RegexOption.IGNORE_CASE)
 
@@ -315,7 +322,7 @@ object AliasResolver {
     private fun cleanInput(input: String): String {
         return input.lowercase()
             .replace(Regex("""[.,\/#!$%\^&\*;:{}=\-_`~()?+!]"""), " ") // replace punctuation with spaces
-            .replace(Regex("""\b(the|a|an|please|could\s+you|please\s+turn|turn\s+the|open\s+the|close\s+the|enable\s+the|disable\s+the|switch\s+on\s+the|switch\s+off\s+the)\b"""), "") // remove stop/filler words
+            .replace(Regex("""\b(the|a|an|please|can\s+you|could\s+you|would\s+you|please\s+turn|turn\s+the|open\s+the|close\s+the|enable\s+the|disable\s+the|switch\s+on\s+the|switch\s+off\s+the)\b"""), "") // remove stop/filler words
             .replace(Regex("""\s+"""), " ") // collapse multiple spaces
             .trim()
     }
@@ -368,12 +375,21 @@ object AliasResolver {
             return ActionHint("PLAY_YOUTUBE", mapOf("query" to query))
         }
 
+        // 0a-bis. Simple single-app launch: "open gmail", "can you open gmail", "launch spotify"
+        if (!hasCompoundIntentWord(cleaned)) {
+            val openMatch = Regex("""^(?:open|launch|start)\s+(.+)$""").find(cleaned)
+            val appTarget = openMatch?.groupValues?.get(1)?.trim()
+            if (!appTarget.isNullOrBlank() && appTarget.length <= 40) {
+                return ActionHint("OPEN_APP", mapOf("appName" to appTarget))
+            }
+        }
+
         // 0b. Questions go to the LLM, so "how do I unlock my phone" gets answered
         //    instead of locking the phone. Only aliases that are themselves questions
         //    ("what's the weather") can still match, and only by opening the input.
-        if (isQuestionShaped(lower)) {
-            if (compoundIntentWords.any { word -> lower.contains(word) }) return null
-            return questionPhrases.firstOrNull { it.pattern.matchesAt(lower, 0) }?.hint
+        if (isQuestionShaped(cleaned)) {
+            if (hasCompoundIntentWord(cleaned)) return null
+            return questionPhrases.firstOrNull { it.pattern.matchesAt(cleaned, 0) }?.hint
         }
 
         // 1. Exact match (always wins)
@@ -398,20 +414,25 @@ object AliasResolver {
             }
         }
 
-        // 3. Dynamic volume extraction — "set volume to 40", "volume 70", etc.
-        if (lower.contains("volume") && !lower.contains("music")) {
-            val numberMatch = Regex("""\d+""").find(lower)
+        // 3. Dynamic volume extraction — "set volume to 40", "increase volume to max", etc.
+        if (cleaned.contains("volume") && !cleaned.contains("music")) {
+            val numberMatch = Regex("""\d+""").find(cleaned)
             if (numberMatch != null) {
                 val level = numberMatch.value.toIntOrNull()?.coerceIn(0, 100) ?: 50
                 return ActionHint("SET_VOLUME", mapOf("type" to "media", "level" to level.toString()))
+            }
+            if (cleaned.contains("max") || cleaned.contains("full") || cleaned.contains("up") || cleaned.contains("increase")) {
+                return ActionHint("SET_VOLUME", mapOf("type" to "media", "level" to "100"))
+            }
+            if (cleaned.contains("min") || cleaned.contains("down") || cleaned.contains("decrease") || cleaned.contains("lower")) {
+                return ActionHint("SET_VOLUME", mapOf("type" to "media", "level" to "20"))
             }
         }
 
         // 4. Skip partial matching if input has compound intent
         //    e.g., "open whatsapp and send message to dad" should NOT match "open whatsapp"
         //    — it needs the LLM to generate SEND_WHATSAPP with contact+message params
-        val hasCompoundIntent = compoundIntentWords.any { word -> lower.contains(word) }
-        if (hasCompoundIntent) {
+        if (hasCompoundIntentWord(cleaned)) {
             return null
         }
 

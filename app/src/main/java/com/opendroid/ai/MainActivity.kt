@@ -1,6 +1,7 @@
 package com.opendroid.ai
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,9 +10,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import com.opendroid.ai.core.agent.AgentLoop
+import com.opendroid.ai.core.agent.AgentState
 import com.opendroid.ai.core.service.OpenDroidService
+import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.data.repository.SettingsRepository
 import com.opendroid.ai.ui.OpenDroidNavigation
 import com.opendroid.ai.ui.theme.AppTheme
@@ -24,12 +30,31 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var settingsRepository: SettingsRepository
+    @Inject lateinit var agentLoop: AgentLoop
+
+    private var ttsEngine: TextToSpeechEngine? = null
+    private var pendingTriggerAction by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableOpenDroidEdgeToEdge(isDarkTheme = true)
         super.onCreate(savedInstanceState)
 
-        // Start foreground assistant service only if RECORD_AUDIO permission is granted
+        handleTriggerIntent(intent)
+
+        // Wire local offline TTS unconditionally so spoken replies work even without RECORD_AUDIO.
+        val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
+        tts.onCompletionListener = {
+            if (agentLoop.agentState.value is AgentState.Speaking) {
+                agentLoop.setAgentState(AgentState.Idle)
+            }
+        }
+        if (agentLoop.onSpeakCallback == null) {
+            agentLoop.onSpeakCallback = { text -> tts.speak(text) }
+        }
+        if (agentLoop.onStopSpeakingCallback == null) {
+            agentLoop.onStopSpeakingCallback = { tts.stop() }
+        }
+
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             OpenDroidService.start(this)
         }
@@ -44,7 +69,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = AppTheme.colors.background
                 ) {
-                    OpenDroidNavigation()
+                    OpenDroidNavigation(
+                        triggerAction = pendingTriggerAction,
+                        onTriggerConsumed = { pendingTriggerAction = null }
+                    )
                 }
             }
         }
@@ -52,9 +80,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // We want the foreground service to continue running even if UI is destroyed
-        // to maintain wake word tracking, but we can stop it if the user wants full quit.
-        // For production autonomous helper, we keep the service running in background.
+        ttsEngine?.destroy()
+        ttsEngine = null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleTriggerIntent(intent)
+    }
+
+    private fun handleTriggerIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_TRIGGER_ACTION)
+        if (!action.isNullOrBlank()) {
+            pendingTriggerAction = action
+            return
+        }
+        if (intent?.action == Intent.ACTION_ASSIST) {
+            pendingTriggerAction = ACTION_ASSIST_TRIGGER
+        }
+    }
+
+    companion object {
+        const val EXTRA_TRIGGER_ACTION = "extra_trigger_action"
+        const val ACTION_ASK_SCREEN = "ask_screen"
+        const val ACTION_REMEMBER_SCREEN = "remember_screen"
+        const val ACTION_ASSIST_TRIGGER = "assist_trigger"
     }
 }
-

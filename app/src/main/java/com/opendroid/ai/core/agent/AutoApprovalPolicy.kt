@@ -22,7 +22,11 @@ object AutoApprovalPolicy {
      */
     fun shouldAutoApprove(mode: AutoMode, granted: Set<String>, plan: Plan, userText: String = ""): Boolean = when (mode) {
         AutoMode.OFF -> false
-        AutoMode.YOLO -> true
+        AutoMode.YOLO -> plan.steps
+            .flatMap {
+                step -> listOfNotNull(step.action.takeIf { it.isNotBlank() }, step.fallback.takeIf { it.isNotBlank() })
+            }
+            .none { ActionSchema.isNeverAutoApprove(it) }
         AutoMode.AUTO -> plan.steps
             .flatMap {
                 step -> listOfNotNull(step.action.takeIf { it.isNotBlank() }, step.fallback.takeIf { it.isNotBlank() })

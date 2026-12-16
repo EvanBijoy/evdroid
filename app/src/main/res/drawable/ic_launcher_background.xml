@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#08090C"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle geometric grid ticks -->
+    <path
+        android:strokeColor="#151821"
+        android:strokeWidth="0.7"
+        android:pathData="M27,0L27,108 M54,0L54,108 M81,0L81,108 M0,27L108,27 M0,54L108,54 M0,81L108,81" />
+    <!-- Corner reticle ticks -->
+    <path
+        android:strokeColor="#262932"
+        android:strokeWidth="1.2"
+        android:pathData="M18,24L18,18L24,18 M84,18L90,18L90,24 M18,84L18,90L24,90 M84,90L90,90L90,84" />
+</vector>

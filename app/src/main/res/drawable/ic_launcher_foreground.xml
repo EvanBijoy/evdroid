@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Angular crimson-magenta hair shards -->
+    <path
+        android:fillColor="#FF0055"
+        android:pathData="M54,20L37,33L28,25L33,44L23,53L36,57L40,74L54,67L68,74L72,57L85,53L75,44L80,25L71,33Z" />
+    <path
+        android:fillColor="#FF1744"
+        android:pathData="M54,24L41,37L34,47L41,66L54,62L67,66L74,47L67,37Z" />
+    <!-- Neon mask-green visor / faceplate -->
+    <path
+        android:fillColor="#10E84B"
+        android:pathData="M37,43L54,38L71,43L69,62L54,69L39,62Z" />
+    <!-- Cutout inner visor shadow -->
+    <path
+        android:fillColor="#08090C"
+        android:pathData="M41,47L54,44L67,47L65,58L54,62L43,58Z" />
+    <!-- Asymmetric mischievous eyes -->
+    <path
+        android:fillColor="#10E84B"
+        android:pathData="M44,50L51,48.5L50,53.5L44,53Z" />
+    <path
+        android:fillColor="#FF1744"
+        android:pathData="M57,49L64,50.5L63,54L57,53Z" />
+    <!-- Sharp smirk cutout -->
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M46,62L55,64.5L63,60.5L61,63L54,66.5L47,64Z" />
+</vector>
