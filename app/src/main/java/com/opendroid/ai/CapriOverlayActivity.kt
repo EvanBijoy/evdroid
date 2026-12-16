@@ -96,6 +96,7 @@ class CapriOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
         launchMode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_HUD
 
         val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
@@ -201,7 +202,7 @@ private fun CapriOverlayHud(
                 }
             }
             CapriOverlayActivity.MODE_REMEMBER -> {
-                chatViewModel.sendMessage("Read what is currently on my screen and remember the key facts.", context)
+                chatViewModel.sendMessage("read screen and remember", context)
             }
         }
     }
@@ -215,7 +216,7 @@ private fun CapriOverlayHud(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.58f))
+            .background(Color.Black.copy(alpha = 0.36f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -288,10 +289,10 @@ private fun CapriOverlayHud(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         HudChip("[SCAN SCREEN]") {
-                            chatViewModel.sendMessage("Read what is currently on my screen and summarize.", context)
+                            chatViewModel.sendMessage("read my screen", context)
                         }
                         HudChip("[REMEMBER]") {
-                            chatViewModel.sendMessage("Read what is currently on my screen and remember the key facts.", context)
+                            chatViewModel.sendMessage("read screen and remember", context)
                         }
                         HudChip("[VOICE]") {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)

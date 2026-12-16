@@ -109,6 +109,7 @@
             android:name=".CapriOverlayActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">

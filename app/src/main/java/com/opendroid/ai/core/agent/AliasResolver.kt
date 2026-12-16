@@ -71,6 +71,8 @@ object AliasResolver {
         // ── VISION / ANALYZE SCREENSHOT ─────────────────
         "analyze screen"                to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
         "analyse screen"                to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
+        "scan screen"                   to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
+        "read what is currently on my screen and summarize" to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
         "what's on screen"              to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
         "what's on my screen"           to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
         "whats on screen"               to ActionHint("ANALYZE_SCREENSHOT", emptyMap()),
@@ -87,6 +89,7 @@ object AliasResolver {
 
         // ── SCREEN UNDERSTANDING & NOTES ─────────────────
         "read screen and remember"          to ActionHint("READ_AND_REMEMBER_SCREEN", mapOf("topic" to "important information")),
+        "read what is currently on my screen and remember the key facts" to ActionHint("READ_AND_REMEMBER_SCREEN", mapOf("topic" to "important information")),
         "read and remember screen"          to ActionHint("READ_AND_REMEMBER_SCREEN", mapOf("topic" to "important information")),
         "read this screen and remember"     to ActionHint("READ_AND_REMEMBER_SCREEN", mapOf("topic" to "important information")),
         "remember this screen"              to ActionHint("READ_AND_REMEMBER_SCREEN", mapOf("topic" to "important information")),

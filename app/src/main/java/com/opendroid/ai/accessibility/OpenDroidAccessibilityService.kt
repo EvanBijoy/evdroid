@@ -468,15 +468,44 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Returns the root node of the active target app window.
+     * When CAPRI's own overlay HUD (`com.opendroid.aiagent`) is focused on top,
+     * `rootInActiveWindow` points to CAPRI itself; in that case we scan `windows`
+     * (enabled via `flagRetrieveInteractiveWindows`) for the topmost non-CAPRI
+     * application window underneath so `[SCAN SCREEN]` and `[REMEMBER]` read the
+     * real foreground app.
+     */
+    private fun getTargetWindowRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        if (active != null && active.packageName?.toString() != packageName) {
+            return active
+        }
+        val appWindowRoot = windows
+            ?.filter {
+                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    it.root != null &&
+                    it.root?.packageName?.toString() != packageName
+            }
+            ?.maxByOrNull { it.layer }
+            ?.root
+        if (appWindowRoot != null) {
+            @Suppress("DEPRECATION")
+            active?.recycle()
+            return appWindowRoot
+        }
+        return active
+    }
+
     // --- Node Automation Methods ---
 
     fun findAndClick(text: String): Boolean {
-        val rootNode = rootInActiveWindow ?: return false
+        val rootNode = getTargetWindowRoot() ?: return false
         return nodeTraversal.findAndClick(rootNode, text)
     }
 
     fun findAndClickById(viewId: String): Boolean {
-        val rootNode = rootInActiveWindow ?: return false
+        val rootNode = getTargetWindowRoot() ?: return false
         val nodes = rootNode.findAccessibilityNodeInfosByViewId(viewId)
         for (node in nodes) {
             if (node.isClickable) {
@@ -503,12 +532,12 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         findAndTypeOutcome(searchText, content).typed
 
     fun findAndTypeOutcome(searchText: String, content: String): TypeOutcome {
-        val rootNode = rootInActiveWindow ?: return TypeOutcome.NOT_FOUND
+        val rootNode = getTargetWindowRoot() ?: return TypeOutcome.NOT_FOUND
         return nodeTraversal.findAndType(rootNode, searchText, content)
     }
 
     fun findAndTypeById(viewId: String, content: String): Boolean {
-        val rootNode = rootInActiveWindow ?: return false
+        val rootNode = getTargetWindowRoot() ?: return false
         val nodes = rootNode.findAccessibilityNodeInfosByViewId(viewId)
         for (node in nodes) {
             if (node.isEditable) {
@@ -533,7 +562,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
      * a submit action ("search", "go", "send", "done", "submit", "ok", "enter").
      */
     fun performImeEnter(): Boolean {
-        val focusedNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val focusedNode = getTargetWindowRoot()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val success = if (focusedNode != null) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -551,14 +580,14 @@ class OpenDroidAccessibilityService : AccessibilityService() {
     }
 
     private fun performSubmitFallback(): Boolean {
-        val rootNode = rootInActiveWindow ?: return false
+        val rootNode = getTargetWindowRoot() ?: return false
         val result = nodeTraversal.findAndClickSubmitControl(rootNode, imeSubmitLabels)
         rootNode.recycle()
         return result
     }
 
     fun performScroll(forward: Boolean): Boolean {
-        val rootNode = rootInActiveWindow ?: return false
+        val rootNode = getTargetWindowRoot() ?: return false
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         val success = performScrollOnNode(rootNode, action)
         rootNode.recycle()
@@ -620,7 +649,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
     private var lastDumpedNodes: List<UiNodeInfo> = emptyList()
 
     fun dumpInteractiveNodes(maxNodes: Int = 40): List<UiNodeInfo> {
-        val root = rootInActiveWindow ?: return emptyList()
+        val root = getTargetWindowRoot() ?: return emptyList()
         val collected = mutableListOf<UiNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -740,7 +769,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
     }
 
     private fun findNodeAt(x: Int, y: Int, requireEditable: Boolean): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
+        val root = getTargetWindowRoot() ?: return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         val rect = android.graphics.Rect()
@@ -771,7 +800,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
     }
 
     private fun findFirstEditableNode(): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
+        val root = getTargetWindowRoot() ?: return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
@@ -795,7 +824,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
     // --- Screen Text Extraction ---
 
     fun getScreenText(): String {
-        val rootNode = rootInActiveWindow ?: return ""
+        val rootNode = getTargetWindowRoot() ?: return ""
         val text = nodeTraversal.screenText(rootNode)
         rootNode.recycle()
         return text

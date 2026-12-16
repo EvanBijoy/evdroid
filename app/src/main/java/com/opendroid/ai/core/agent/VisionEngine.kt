@@ -61,16 +61,33 @@ class VisionEngine @Inject constructor(
         }
     }
 
+    private suspend fun activeProviderSupportsVision(): Boolean {
+        return try {
+            val provider = llmProviderFactory.getActiveProvider()
+            provider.name.contains("OpenRouter", ignoreCase = true) ||
+                provider.name.contains("Gemini", ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Capture the screen and analyze it with a vision-capable LLM.
-     * Falls back to text-only analysis if screenshot capture fails.
+     * For text-only local models (e.g. GenieX Qwen3-4B), reads the Accessibility
+     * node text of the underlying app directly instead of sending an unsupported image.
      */
     suspend fun analyzeCurrentScreen(
         userQuestion: String = "What do you see on this screen?"
     ): String {
-        // Try image-based analysis first
-        val base64Image = captureScreenBase64()
+        if (!activeProviderSupportsVision()) {
+            val screenText = getScreenText()
+            if (screenText != null) {
+                return analyzeWithText(screenText, userQuestion)
+            }
+        }
 
+        // Try image-based analysis for vision-capable providers
+        val base64Image = if (activeProviderSupportsVision()) captureScreenBase64() else null
         if (base64Image != null) {
             return analyzeWithImage(base64Image, userQuestion)
         }
@@ -81,7 +98,7 @@ class VisionEngine @Inject constructor(
             return analyzeWithText(screenText, userQuestion)
         }
 
-        return "Could not capture or read the screen. The Accessibility Service may need to be re-enabled in Settings > Accessibility > OpenDroid."
+        return "Could not capture or read the screen. The Accessibility Service may need to be re-enabled in Settings > Accessibility > CAPRI."
     }
 
     private suspend fun analyzeWithImage(
@@ -172,7 +189,14 @@ class VisionEngine @Inject constructor(
     suspend fun extractAndStructureScreenInfo(
         topic: String = "important information"
     ): String {
-        val base64Image = captureScreenBase64()
+        if (!activeProviderSupportsVision()) {
+            val screenText = getScreenText()
+            if (screenText != null) {
+                return extractWithText(screenText, topic)
+            }
+        }
+
+        val base64Image = if (activeProviderSupportsVision()) captureScreenBase64() else null
         if (base64Image != null) {
             return extractWithImage(base64Image, topic)
         }
@@ -182,7 +206,7 @@ class VisionEngine @Inject constructor(
             return extractWithText(screenText, topic)
         }
 
-        return "Could not capture or read the screen. Please ensure the Accessibility Service is enabled in Settings > Accessibility > OpenDroid."
+        return "Could not capture or read the screen. Please ensure the Accessibility Service is enabled in Settings > Accessibility > CAPRI."
     }
 
     private suspend fun extractWithImage(
