@@ -237,6 +237,7 @@ internal fun CapriOverlayCard(
 
     var input by remember { mutableStateOf("") }
     var isVoiceListening by remember { mutableStateOf(false) }
+    var pokeLine by remember { mutableStateOf<String?>(null) }
 
     val speechEngine = remember(context) { SpeechRecognitionEngine(context) }
     DisposableEffect(speechEngine) {
@@ -276,6 +277,7 @@ internal fun CapriOverlayCard(
 
     val spriteState = when {
         agentState is AgentState.Error || agentState is AgentState.PlanProposed -> CapriSpriteState.ALERT
+        agentState is AgentState.Speaking -> CapriSpriteState.SPEAKING
         isVoiceListening || agentState is AgentState.Thinking || agentState is AgentState.ExecutingPlan || agentState is AgentState.Listening -> CapriSpriteState.THINKING
         else -> CapriSpriteState.IDLE
     }
@@ -327,7 +329,7 @@ internal fun CapriOverlayCard(
                     is AgentState.ExecutingPlan -> s.currentStepDesc
                     is AgentState.Listening -> "Listening, choom…"
                     is AgentState.Error -> s.message
-                    else -> lastAgent?.text ?: "Yo choom — what are we hitting on this screen?"
+                    else -> pokeLine ?: lastAgent?.text ?: "Yo choom — what are we hitting on this screen?"
                 }
                 Text(
                     text = statusLine,
@@ -478,10 +480,11 @@ internal fun CapriOverlayCard(
         // Perched Capri Sprite gripping top-right card edge
         CapriPerchSprite(
             state = spriteState,
-            size = 68.dp,
+            size = 72.dp,
+            onPoke = { pokeLine = it },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = (-6).dp, y = (-34).dp)
+                .offset(x = (-6).dp, y = (-36).dp)
         )
     }
 }

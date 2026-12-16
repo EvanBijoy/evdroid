@@ -6,9 +6,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * CAPRI // RELIC HUD palette.
- * Pitch-black void (#08090C), carbon surface (#111217), 1dp tactical borders (#262932),
- * crimson-magenta (#FF1744 / #FF0055) alert/active shards, and neon mask-green (#10E84B) visor telemetry.
+ * CAPRI // MAINFRAME GLASS palette (ported from lachydotmcg/capri-desktop).
+ * Night City deep void (#160A0E / #0B070A), crimson-tinted translucent glass (#341E24 / #180A10),
+ * crimson glass rims (#E84246), hair crimson (#FF0046), neon mask-green (#00E86E),
+ * holo cyan (#5EF0F6), and warm coral-ink (#FF8A84 / #F2ECEE).
  */
 data class OpenDroidColors(
     val background: Color,
@@ -29,50 +30,62 @@ data class OpenDroidColors(
     val accentCyan: Color,
     val accentRed: Color,
     val accentOrange: Color,
+    val glassPanel: Color,
+    val glassRim: Color,
+    val glassInk: Color,
+    val holoGold: Color,
     val isDark: Boolean
 )
 
 val DarkPalette = OpenDroidColors(
-    background = Color(0xFF08090C),      // Relic Void
-    surface = Color(0xFF111217),         // Carbon Panel
-    cardBackground = Color(0xFF181A22),  // Elevated Carbon
-    borderColor = Color(0xFF262932),     // 1dp Relic Hairline
-    textPrimary = Color(0xFFF5F5F7),     // Crisp Off-White
-    textSecondary = Color(0xFF9CA3AF),   // Cool Slate
-    accentCrimson = Color(0xFFFF1744),   // Capri Hair Crimson
-    accentMagenta = Color(0xFFFF0055),   // Capri Magenta Edge
-    accentMaskGreen = Color(0xFF10E84B), // Capri Visor Green
-    accentCobalt = Color(0xFF10E84B),    // Primary active NPU state -> Mask Green
-    accentAmber = Color(0xFFFF1744),     // Guardrail / Alert -> Crimson
-    accentSuccess = Color(0xFF10E84B),   // Completed -> Mask Green
-    accentNeonGreen = Color(0xFF10E84B),
-    accentGreenButton = Color(0xFF10E84B),
-    accentPurple = Color(0xFFFF0055),
-    accentCyan = Color(0xFF10E84B),
-    accentRed = Color(0xFFFF1744),
-    accentOrange = Color(0xFFFF1744),
+    background = Color(0xFF0E070A),      // Deep Night City Void
+    surface = Color(0xFF1A0D12),         // Crimson Glass Panel
+    cardBackground = Color(0xCC241118),  // Translucent Crimson-Obsidian Card
+    borderColor = Color(0x99E84246),     // CardRim: 60% #E84246 Crimson Glass Rim
+    textPrimary = Color(0xFFF2ECEE),     // Mainframe White
+    textSecondary = Color(0xFFFF8A84),   // Mainframe Ink (Coral-Crimson)
+    accentCrimson = Color(0xFFFF0046),   // Capri Hair Crimson
+    accentMagenta = Color(0xFFE84246),   // ButtonRim Crimson
+    accentMaskGreen = Color(0xFF00E86E), // Capri Visor / Accent Green
+    accentCobalt = Color(0xFF5EF0F6),    // Night City Holo Cyan
+    accentAmber = Color(0xFFF4D646),     // Mainframe Gold
+    accentSuccess = Color(0xFF00E86E),   // Completed -> Mask Green
+    accentNeonGreen = Color(0xFF00E86E),
+    accentGreenButton = Color(0xFF00E86E),
+    accentPurple = Color(0xFF7854F0),    // ArtColors Edges Violet
+    accentCyan = Color(0xFF5EF0F6),      // Night City Holo Cyan
+    accentRed = Color(0xFFFF5F58),       // Mainframe Red
+    accentOrange = Color(0xFFF58078),    // Mainframe Salmon
+    glassPanel = Color(0xC7341E24),      // Exact MainframeGlassUi.Panel
+    glassRim = Color(0xD9E84246),        // Exact MainframeGlassUi.ButtonRim
+    glassInk = Color(0xFFFF8A84),        // Exact MainframeGlassUi.Ink
+    holoGold = Color(0xFFF4D646),        // Exact MainframeGlassUi.Gold
     isDark = true
 )
 
 val LightPalette = OpenDroidColors(
-    background = Color(0xFFF5F5F7),      // Crisp Off-White Editorial
-    surface = Color(0xFFFFFFFF),         // Pure White Panel
-    cardBackground = Color(0xFFECEEF2),  // Light Carbon
-    borderColor = Color(0xFFD4D7E0),     // 1dp Hairline
-    textPrimary = Color(0xFF08090C),     // Void Ink
-    textSecondary = Color(0xFF4B5563),   // Slate 600
+    background = Color(0xFFF6F2F4),      // Warm Editorial Off-White
+    surface = Color(0xFFFFFFFF),
+    cardBackground = Color(0xFFFAF5F7),
+    borderColor = Color(0x88E84246),
+    textPrimary = Color(0xFF160A0E),
+    textSecondary = Color(0xFF8A4448),
     accentCrimson = Color(0xFFE11D48),
     accentMagenta = Color(0xFFDB2777),
     accentMaskGreen = Color(0xFF059669),
-    accentCobalt = Color(0xFF059669),
-    accentAmber = Color(0xFFE11D48),
+    accentCobalt = Color(0xFF0284C7),
+    accentAmber = Color(0xFFD97706),
     accentSuccess = Color(0xFF059669),
     accentNeonGreen = Color(0xFF059669),
     accentGreenButton = Color(0xFF059669),
-    accentPurple = Color(0xFFDB2777),
-    accentCyan = Color(0xFF059669),
+    accentPurple = Color(0xFF7C3AED),
+    accentCyan = Color(0xFF0891B2),
     accentRed = Color(0xFFE11D48),
-    accentOrange = Color(0xFFE11D48),
+    accentOrange = Color(0xFFEA580C),
+    glassPanel = Color(0xFFF3E9ED),
+    glassRim = Color(0xBBE84246),
+    glassInk = Color(0xFF9F3A40),
+    holoGold = Color(0xFFD97706),
     isDark = false
 )
 

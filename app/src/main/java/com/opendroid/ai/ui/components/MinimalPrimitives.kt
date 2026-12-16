@@ -41,7 +41,7 @@ fun HairlineCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
-        color = colors.surface,
+        color = if (colors.isDark) Color(0xEE190B10) else colors.surface,
         border = BorderStroke(1.dp, colors.borderColor),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
@@ -69,23 +69,23 @@ fun TelemetryBadge(
     val colors = AppTheme.colors
     val (fg, bg, border) = when (tone) {
         BadgeTone.ACTIVE -> Triple(
-            colors.accentMaskGreen,
-            colors.accentMaskGreen.copy(alpha = 0.12f),
-            colors.accentMaskGreen.copy(alpha = 0.45f)
+            colors.accentCyan,
+            colors.accentCyan.copy(alpha = 0.14f),
+            colors.accentCyan.copy(alpha = 0.55f)
         )
         BadgeTone.GUARDRAIL -> Triple(
             colors.accentCrimson,
-            colors.accentCrimson.copy(alpha = 0.12f),
-            colors.accentCrimson.copy(alpha = 0.45f)
+            colors.accentCrimson.copy(alpha = 0.16f),
+            colors.glassRim
         )
         BadgeTone.SUCCESS -> Triple(
             colors.accentMaskGreen,
-            colors.accentMaskGreen.copy(alpha = 0.12f),
-            colors.accentMaskGreen.copy(alpha = 0.45f)
+            colors.accentMaskGreen.copy(alpha = 0.14f),
+            colors.accentMaskGreen.copy(alpha = 0.50f)
         )
         BadgeTone.NEUTRAL -> Triple(
             colors.textSecondary,
-            Color.Transparent,
+            colors.cardBackground.copy(alpha = 0.45f),
             colors.borderColor
         )
     }

@@ -72,3 +72,10 @@ adb -s ZD2232NCCT install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s ZD2232NCCT push ~/models/Qwen3-4B-Q4_0.gguf /sdcard/Download/Qwen3-4B-Q4_0.gguf
 adb -s ZD2232NCCT shell "mkdir -p /sdcard/Android/data/com.opendroid.aiagent/files/models/geniex && cp /sdcard/Download/Qwen3-4B-Q4_0.gguf /sdcard/Android/data/com.opendroid.aiagent/files/models/geniex/Qwen3-4B-Q4_0.gguf"
 ```
+
+---
+
+## Attribution & License
+
+- **Visual Assets, Character Sprites & Mainframe Glass Aesthetic:** Ported from [lachydotmcg/capri-desktop](https://github.com/lachydotmcg/capri-desktop) under the **PolyForm Noncommercial 1.0.0** license (for personal, noncommercial use only).
+- **On-Device Inference:** Powered by Qualcomm GenieX (`com.qualcomm.qti:geniex-android`) and Sherpa-ONNX (`k2-fsa/sherpa-onnx`) with Kokoro `af_sky`.

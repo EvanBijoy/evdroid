@@ -179,8 +179,10 @@ fun CommandScreen(
         HairlineDivider()
 
         // Pinned Relic status card with perched Capri sprite
+        var pokeLine by remember { mutableStateOf<String?>(null) }
         val spriteState = when {
             chatError != null || agentState is AgentState.Error || agentState is AgentState.PlanProposed -> CapriSpriteState.ALERT
+            agentState is AgentState.Speaking -> CapriSpriteState.SPEAKING
             agentState is AgentState.Thinking || agentState is AgentState.ExecutingPlan || agentState is AgentState.Listening -> CapriSpriteState.THINKING
             else -> CapriSpriteState.IDLE
         }
@@ -202,19 +204,22 @@ fun CommandScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when (spriteState) {
+                                CapriSpriteState.SPEAKING -> "HOLOCALL // SPEAKING"
                                 CapriSpriteState.THINKING -> "ENGRAM // ACTIVE"
                                 CapriSpriteState.ALERT -> "GUARDRAIL // PAUSED"
+                                CapriSpriteState.PEEK, CapriSpriteState.NAP -> "RELIC // DOCKED"
                                 CapriSpriteState.IDLE -> "RELIC // STANDBY"
                             },
                             style = MonoTelemetryStyle,
                             color = when (spriteState) {
-                                CapriSpriteState.THINKING -> colors.accentMaskGreen
+                                CapriSpriteState.SPEAKING -> colors.accentMaskGreen
+                                CapriSpriteState.THINKING -> colors.accentCyan
                                 CapriSpriteState.ALERT -> colors.accentCrimson
-                                CapriSpriteState.IDLE -> colors.textSecondary
+                                else -> colors.textSecondary
                             }
                         )
                         Text(
-                            text = if (telemetry.tokensPerSec > 0.0) {
+                            text = pokeLine ?: if (telemetry.tokensPerSec > 0.0) {
                                 String.format("%.1f t/s · %dms · %d MB", telemetry.tokensPerSec, telemetry.ttftMs.toInt(), telemetry.ramMb)
                             } else {
                                 "Snapdragon NPU · Ready for input, choom."
@@ -223,15 +228,16 @@ fun CommandScreen(
                             color = colors.textPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.width(64.dp))
+                    Spacer(modifier = Modifier.width(72.dp))
                 }
             }
             CapriPerchSprite(
                 state = spriteState,
-                size = 64.dp,
+                size = 72.dp,
+                onPoke = { pokeLine = it },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = (-8).dp, y = (-32).dp)
+                    .offset(x = (-6).dp, y = (-34).dp)
             )
         }
 
