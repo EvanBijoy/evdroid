@@ -255,7 +255,7 @@ fun SystemScreen(
                         HairlineDivider()
                         StatusRow(
                             title = "Audition Voice (af_sky)",
-                            subtitle = "Pitch 1.06 · Rate 1.14 · Sherpa-ONNX / Neural",
+                            subtitle = "${auditionTts.getBoundEngineLabel()} · Pitch 1.0 · Clean Sentence Queue",
                             badgeText = "Play Sample",
                             tone = BadgeTone.ACTIVE,
                             onClick = {
@@ -263,6 +263,20 @@ fun SystemScreen(
                                     "Yo choom — Capri online! Local NPU is warm, let's jack in.",
                                     ignoreMute = true
                                 )
+                            }
+                        )
+                        HairlineDivider()
+                        StatusRow(
+                            title = "Android TTS Engine Settings",
+                            subtitle = if (auditionTts.isSherpaBound()) {
+                                "Sherpa-ONNX bound — tap to pick af_sky or speed"
+                            } else {
+                                "Sherpa-ONNX not detected — tap to inspect system TTS"
+                            },
+                            badgeText = if (auditionTts.isSherpaBound()) "Bound" else "Open",
+                            tone = if (auditionTts.isSherpaBound()) BadgeTone.ACTIVE else BadgeTone.NEUTRAL,
+                            onClick = {
+                                context.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
                             }
                         )
                         HairlineDivider()

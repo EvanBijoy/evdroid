@@ -33,6 +33,7 @@ class TextToSpeechEngine(
 
     private var tts: TextToSpeech? = null
     private var isInitialized = false
+    private var boundEnginePackage: String? = null
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val generation = AtomicLong()
@@ -41,6 +42,7 @@ class TextToSpeechEngine(
 
     init {
         val preferredEngine = selectPreferredEngine()
+        boundEnginePackage = preferredEngine
         tts = if (preferredEngine != null) {
             TextToSpeech(context, this, preferredEngine)
         } else {
@@ -72,32 +74,44 @@ class TextToSpeechEngine(
         return null
     }
 
+    fun isSherpaBound(): Boolean = boundEnginePackage == SHERPA_ONNX_ENGINE
+
+    fun getBoundEngineLabel(): String = when (boundEnginePackage) {
+        SHERPA_ONNX_ENGINE -> "Sherpa-ONNX (Kokoro)"
+        GOOGLE_TTS_ENGINE -> "Google TTS (Fallback)"
+        else -> "System Default TTS"
+    }
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
+            // Keep 1.0f/1.0f for Sherpa-ONNX so Android's resampler never distorts neural vocoder audio.
+            val targetPitch = if (isSherpaBound()) 1.0f else FALLBACK_PITCH
+            val targetRate = if (isSherpaBound()) 1.0f else FALLBACK_SPEECH_RATE
             val candidates = listOf(Locale.US, Locale.getDefault(), Locale.ENGLISH)
             for (loc in candidates) {
                 val result = tts?.setLanguage(loc)
                 if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) {
-                    // Prefer local neural / non-network English voice when available
-                    runCatching {
-                        val neuralVoice = tts?.voices
-                            ?.filter { !it.isNetworkConnectionRequired && it.locale.language == loc.language }
-                            ?.maxByOrNull { it.quality }
-                        if (neuralVoice != null) {
-                            tts?.voice = neuralVoice
+                    if (!isSherpaBound()) {
+                        runCatching {
+                            val neuralVoice = tts?.voices
+                                ?.filter { !it.isNetworkConnectionRequired && it.locale.language == loc.language }
+                                ?.maxByOrNull { it.quality }
+                            if (neuralVoice != null) {
+                                tts?.voice = neuralVoice
+                            }
                         }
                     }
-                    tts?.setPitch(CAPRI_PITCH)
-                    tts?.setSpeechRate(CAPRI_SPEECH_RATE)
+                    tts?.setPitch(targetPitch)
+                    tts?.setSpeechRate(targetRate)
                     isInitialized = true
-                    Log.i(TAG, "TTS initialized: locale=$loc pitch=$CAPRI_PITCH rate=$CAPRI_SPEECH_RATE")
+                    Log.i(TAG, "TTS initialized: engine=${getBoundEngineLabel()} locale=$loc pitch=$targetPitch rate=$targetRate")
                     return
                 }
             }
-            tts?.setPitch(CAPRI_PITCH)
-            tts?.setSpeechRate(CAPRI_SPEECH_RATE)
+            tts?.setPitch(targetPitch)
+            tts?.setSpeechRate(targetRate)
             isInitialized = true
-            Log.w(TAG, "TTS locale fallback; using engine default")
+            Log.w(TAG, "TTS locale fallback; using engine default (${getBoundEngineLabel()})")
         } else {
             Log.w(TAG, "TTS init failed with status=$status")
         }
@@ -106,7 +120,8 @@ class TextToSpeechEngine(
     fun speak(
         text: String,
         utteranceId: String = UUID.randomUUID().toString(),
-        ignoreMute: Boolean = false
+        ignoreMute: Boolean = false,
+        flush: Boolean = true
     ): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!ignoreMute && prefs.getBoolean(KEY_VOICE_MUTED, false)) {
@@ -118,11 +133,20 @@ class TextToSpeechEngine(
             mainHandler.post { onCompletionListener?.invoke(utteranceId) }
             return utteranceId
         }
+        val sentences = splitIntoSentences(cleanText)
         val speechGeneration = generation.get()
         scope.launch {
             if (isInitialized && generation.get() == speechGeneration) {
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    tts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    sentences.forEachIndexed { idx, chunk ->
+                        val queueMode = if (idx == 0 && flush) {
+                            TextToSpeech.QUEUE_FLUSH
+                        } else {
+                            TextToSpeech.QUEUE_ADD
+                        }
+                        val chunkId = if (idx == sentences.lastIndex) utteranceId else "$utteranceId-$idx"
+                        tts?.speak(chunk, queueMode, null, chunkId)
+                    }
                 }
             }
         }
@@ -146,8 +170,8 @@ class TextToSpeechEngine(
         private const val TAG = "TextToSpeechEngine"
         const val SHERPA_ONNX_ENGINE = "com.k2fsa.sherpa.onnx.tts.engine"
         const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
-        const val CAPRI_PITCH = 1.06f
-        const val CAPRI_SPEECH_RATE = 1.14f
+        const val FALLBACK_PITCH = 1.0f
+        const val FALLBACK_SPEECH_RATE = 1.05f
         const val PREFS_NAME = "opendroid_system_prefs"
         const val KEY_VOICE_MUTED = "voice_muted"
 
@@ -156,9 +180,46 @@ class TextToSpeechEngine(
                 .replace(Regex("""```[\s\S]*?```"""), " ")
                 .replace(Regex("""`([^`]*)`"""), "$1")
                 .replace(Regex("""\{[\s\S]*?"action"\s*:[\s\S]*?\}"""), " ")
+                .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")
+                .replace(Regex("""https?://\S+"""), " ")
+                .replace("—", ", ")
+                .replace("–", ", ")
+                .replace("...", ", ")
+                .replace("…", ", ")
                 .replace(Regex("""[*_#>\[\]]+"""), "")
+                .replace(Regex("""\s*,\s*,+"""), ",")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
+        }
+
+        /**
+         * Splits longer replies on sentence boundaries (when segment >= 25 chars)
+         * so neural TTS engines stream smoothly via QUEUE_ADD without AudioTrack clipping.
+         */
+        internal fun splitIntoSentences(text: String): List<String> {
+            if (text.length < 60) return listOf(text)
+            val result = mutableListOf<String>()
+            val sb = StringBuilder()
+            for (i in text.indices) {
+                val ch = text[i]
+                sb.append(ch)
+                val isEndPunct = ch == '.' || ch == '!' || ch == '?'
+                val nextIsSpaceOrEnd = i == text.lastIndex || text[i + 1].isWhitespace()
+                if (isEndPunct && nextIsSpaceOrEnd && sb.length >= 25) {
+                    val segment = sb.toString().trim()
+                    if (segment.isNotEmpty()) result.add(segment)
+                    sb.clear()
+                }
+            }
+            val tail = sb.toString().trim()
+            if (tail.isNotEmpty()) {
+                if (result.isNotEmpty() && tail.length < 15) {
+                    result[result.lastIndex] = "${result.last()} $tail"
+                } else {
+                    result.add(tail)
+                }
+            }
+            return if (result.isEmpty()) listOf(text) else result
         }
     }
 }
