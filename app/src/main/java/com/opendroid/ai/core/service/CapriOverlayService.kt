@@ -7,11 +7,26 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -54,6 +69,7 @@ import com.opendroid.ai.data.models.LLMConfig
 import com.opendroid.ai.data.repository.ConversationRepository
 import com.opendroid.ai.data.repository.SettingsRepository
 import com.opendroid.ai.ui.components.CapriCharacterRig
+import com.opendroid.ai.ui.components.CapriPixelBlockTransition
 import com.opendroid.ai.ui.components.CapriSpriteState
 import com.opendroid.ai.ui.theme.AppTheme
 import com.opendroid.ai.ui.theme.MonoTelemetryStyle
@@ -84,6 +100,9 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var ttsEngine: TextToSpeechEngine? = null
     private var sfx: CapriSoundEffects? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingCloseRunnable: Runnable? = null
+    private var hudVisible by mutableStateOf(false)
     private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
     private var autoListenCounter by mutableIntStateOf(0)
@@ -126,10 +145,11 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         }
         when (intent?.action) {
             ACTION_HIDE -> {
-                removeOverlay()
-                stopSelf()
+                dismissWithAnimation()
             }
             else -> {
+                pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingCloseRunnable = null
                 launchMode = intent?.getStringExtra(CapriOverlayActivity.EXTRA_MODE)
                     ?: CapriOverlayActivity.MODE_HUD
                 if (overlayView == null) {
@@ -139,6 +159,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     if (launchMode == CapriOverlayActivity.MODE_HUD) {
                         ttsEngine?.speak(CapriSoundEffects.timeOfDayGreeting())
                     }
+                } else {
+                    hudVisible = true
                 }
             }
         }
@@ -146,6 +168,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingCloseRunnable = null
         removeOverlay()
         ttsEngine?.destroy()
         ttsEngine = null
@@ -195,6 +219,10 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 val messages = allMessages.filter { it.timestamp >= hudOpenedAtMs }
                 val agentState by agentLoop.agentState.collectAsState()
 
+                LaunchedEffect(Unit) {
+                    hudVisible = true
+                }
+
                 // Dock Capri as a compact side-edge abort companion during multi-step UI execution
                 // so the target app stays unobstructed and tapping her cancels immediately.
                 val isExecuting = agentState is AgentState.ExecutingPlan
@@ -223,7 +251,13 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 }
 
                 OpenDroidTheme(isDarkTheme = config.isDarkMode) {
-                    if (isExecuting) {
+                    AnimatedVisibility(
+                        visible = hudVisible && isExecuting,
+                        enter = slideInHorizontally(
+                            animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)
+                        ) { it } + fadeIn(tween(180)),
+                        exit = slideOutHorizontally(tween(180)) { it } + fadeOut(tween(150))
+                    ) {
                         val colors = AppTheme.colors
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -255,39 +289,41 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                 )
                             }
                         }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 36.dp)
-                        ) {
-                            CapriOverlayCard(
-                                mode = launchMode,
-                                messages = messages,
-                                agentState = agentState,
-                                autoListenTrigger = autoListenCounter,
-                                onSend = { query ->
-                                    sfx?.play(CapriSfx.PRESS)
-                                    setOverlayFocusable(false)
-                                    agentLoop.processQuery(query, this@CapriOverlayService, null)
-                                },
-                                onDismiss = {
-                                    sfx?.play(CapriSfx.CLOSE)
-                                    removeOverlay()
-                                    stopSelf()
-                                },
-                                onOpenFullLink = {
-                                    sfx?.play(CapriSfx.PRESS)
-                                    startActivity(Intent(this@CapriOverlayService, MainActivity::class.java).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                    })
-                                    removeOverlay()
-                                    stopSelf()
-                                },
-                                onInputFocusChanged = { focused ->
-                                    setOverlayFocusable(focused)
-                                }
-                            )
+                    }
+
+                    if (!isExecuting) {
+                        CapriPixelBlockTransition(visible = hudVisible) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 36.dp)
+                            ) {
+                                CapriOverlayCard(
+                                    mode = launchMode,
+                                    messages = messages,
+                                    agentState = agentState,
+                                    autoListenTrigger = autoListenCounter,
+                                    onSend = { query ->
+                                        sfx?.play(CapriSfx.PRESS)
+                                        setOverlayFocusable(false)
+                                        agentLoop.processQuery(query, this@CapriOverlayService, null)
+                                    },
+                                    onDismiss = {
+                                        dismissWithAnimation()
+                                    },
+                                    onOpenFullLink = {
+                                        sfx?.play(CapriSfx.PRESS)
+                                        startActivity(Intent(this@CapriOverlayService, MainActivity::class.java).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                        })
+                                        removeOverlay()
+                                        stopSelf()
+                                    },
+                                    onInputFocusChanged = { focused ->
+                                        setOverlayFocusable(focused)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -310,6 +346,20 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             runCatching { windowManager?.updateViewLayout(view, params) }
         }
+    }
+
+    private fun dismissWithAnimation() {
+        if (pendingCloseRunnable != null) return
+        sfx?.play(CapriSfx.CLOSE)
+        hudVisible = false
+        val closeTask = Runnable {
+            pendingCloseRunnable = null
+            removeOverlay()
+            stopSelf()
+        }
+        pendingCloseRunnable = closeTask
+        // Wait 450ms so both the 210ms exit animation and mf_close.wav finish cleanly.
+        mainHandler.postDelayed(closeTask, 450L)
     }
 
     private fun removeOverlay() {

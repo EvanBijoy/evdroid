@@ -39,10 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.sin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
@@ -295,6 +298,78 @@ fun CapriHolocallBanner(
                         CapriSpriteState.SPEAKING, CapriSpriteState.THINKING -> BadgeTone.ACTIVE
                         else -> BadgeTone.NEUTRAL
                     }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Cyberpunk pixel-block & scanline dissolve transition for HUD open/close.
+ */
+@Composable
+fun CapriPixelBlockTransition(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val colors = AppTheme.colors
+    val progress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "pixel_block_progress"
+    )
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                alpha = progress.coerceIn(0f, 1f)
+                scaleY = 0.92f + 0.08f * progress
+                translationX = if (progress > 0.02f && progress < 0.95f) {
+                    sin(progress * 48f) * (1f - progress) * 16f
+                } else {
+                    0f
+                }
+            }
+        ) {
+            content()
+        }
+
+        if (progress > 0.01f && progress < 0.98f) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val cols = 16
+                val rows = 8
+                val cellW = size.width / cols
+                val cellH = size.height / rows
+                val palette = listOf(
+                    colors.accentCrimson,
+                    colors.accentMaskGreen,
+                    colors.accentCyan,
+                    colors.glassRim
+                )
+
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        val hash = ((c * 37 + r * 17) % 29) / 29f * 0.78f
+                        val dist = kotlin.math.abs(progress - hash)
+                        if (dist < 0.22f) {
+                            val blockAlpha = (1f - dist / 0.22f) * 0.85f
+                            val blockColor = palette[(c + r * 3) % palette.size]
+                            drawRect(
+                                color = blockColor.copy(alpha = blockAlpha),
+                                topLeft = Offset(c * cellW, r * cellH),
+                                size = Size(cellW + 1f, cellH + 1f)
+                            )
+                        }
+                    }
+                }
+
+                // Horizontal cyber scanline slice
+                val scanY = (1f - progress) * size.height
+                drawRect(
+                    color = colors.accentCyan.copy(alpha = 0.55f * (1f - progress)),
+                    topLeft = Offset(0f, scanY),
+                    size = Size(size.width, 4f)
                 )
             }
         }
