@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.SoundPool
 import com.opendroid.ai.R
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 
 enum class CapriSfx {
     OPEN,
@@ -17,12 +18,16 @@ enum class CapriSfx {
 
 /**
  * Lightweight cybernetic micro-SFX player ported from `lachydotmcg/capri-desktop`.
+ * Queues plays requested while SoundPool is still decoding (e.g. `OPEN` on cold start).
  */
 class CapriSoundEffects(context: Context) {
 
     private val appContext = context.applicationContext
     private val soundPool: SoundPool
     private val soundIds = mutableMapOf<CapriSfx, Int>()
+    private val loadedSampleIds = ConcurrentHashMap.newKeySet<Int>()
+    @Volatile
+    private var pendingPlay: Pair<CapriSfx, Float>? = null
 
     init {
         val attrs = AudioAttributes.Builder()
@@ -34,6 +39,17 @@ class CapriSoundEffects(context: Context) {
             .setAudioAttributes(attrs)
             .build()
 
+        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
+            if (status == 0) {
+                loadedSampleIds.add(sampleId)
+                val pending = pendingPlay
+                if (pending != null && soundIds[pending.first] == sampleId) {
+                    pendingPlay = null
+                    playLoaded(sampleId, pending.second)
+                }
+            }
+        }
+
         soundIds[CapriSfx.OPEN] = soundPool.load(appContext, R.raw.mf_open, 1)
         soundIds[CapriSfx.CLOSE] = soundPool.load(appContext, R.raw.mf_close, 1)
         soundIds[CapriSfx.PRESS] = soundPool.load(appContext, R.raw.ui_press, 1)
@@ -42,16 +58,26 @@ class CapriSoundEffects(context: Context) {
         soundIds[CapriSfx.SWITCH_OFF] = soundPool.load(appContext, R.raw.switch_off, 1)
     }
 
-    fun play(sfx: CapriSfx, volume: Float = 0.65f) {
+    fun play(sfx: CapriSfx, volume: Float = 0.85f) {
         val prefs = appContext.getSharedPreferences(TextToSpeechEngine.PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getBoolean(TextToSpeechEngine.KEY_VOICE_MUTED, false)) return
         val id = soundIds[sfx] ?: return
+        if (loadedSampleIds.contains(id)) {
+            playLoaded(id, volume)
+        } else {
+            pendingPlay = sfx to volume
+        }
+    }
+
+    private fun playLoaded(sampleId: Int, volume: Float) {
         runCatching {
-            soundPool.play(id, volume, volume, 1, 0, 1.0f)
+            soundPool.play(sampleId, volume, volume, 1, 0, 1.0f)
         }
     }
 
     fun release() {
+        pendingPlay = null
+        loadedSampleIds.clear()
         runCatching { soundPool.release() }
         soundIds.clear()
     }

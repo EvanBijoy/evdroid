@@ -45,7 +45,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.random.Random
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
@@ -304,8 +306,18 @@ fun CapriHolocallBanner(
     }
 }
 
+private data class CyberShard(
+    val xFrac: Float,
+    val yFrac: Float,
+    val wFrac: Float,
+    val hFrac: Float,
+    val triggerAt: Float,
+    val colorSlot: Int,
+    val isSlice: Boolean
+)
+
 /**
- * Cyberpunk pixel-block & scanline dissolve transition for HUD open/close.
+ * Stylized Cyberpunk micro-shard & laser-scanline dissolve transition for HUD open/close.
  */
 @Composable
 fun CapriPixelBlockTransition(
@@ -316,17 +328,35 @@ fun CapriPixelBlockTransition(
     val colors = AppTheme.colors
     val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "pixel_block_progress"
     )
+
+    val shards = remember(visible) {
+        val rng = Random(System.nanoTime())
+        List(44) { idx ->
+            val isSlice = idx % 5 == 0
+            CyberShard(
+                xFrac = rng.nextFloat() * 0.92f,
+                yFrac = rng.nextFloat() * 0.94f,
+                wFrac = if (isSlice) 0.08f + rng.nextFloat() * 0.18f else 0.012f + rng.nextFloat() * 0.032f,
+                hFrac = if (isSlice) 0.008f + rng.nextFloat() * 0.014f else 0.016f + rng.nextFloat() * 0.038f,
+                triggerAt = 0.08f + rng.nextFloat() * 0.72f,
+                colorSlot = rng.nextInt(4),
+                isSlice = isSlice
+            )
+        }
+    }
 
     Box(modifier = modifier) {
         Box(
             modifier = Modifier.graphicsLayer {
                 alpha = progress.coerceIn(0f, 1f)
-                scaleY = 0.92f + 0.08f * progress
-                translationX = if (progress > 0.02f && progress < 0.95f) {
-                    sin(progress * 48f) * (1f - progress) * 16f
+                val s = 0.95f + 0.05f * progress
+                scaleX = s
+                scaleY = s
+                translationX = if (progress > 0.03f && progress < 0.94f) {
+                    sin(progress * 36f) * (1f - progress) * 7f
                 } else {
                     0f
                 }
@@ -337,39 +367,40 @@ fun CapriPixelBlockTransition(
 
         if (progress > 0.01f && progress < 0.98f) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                val cols = 16
-                val rows = 8
-                val cellW = size.width / cols
-                val cellH = size.height / rows
                 val palette = listOf(
+                    colors.accentCyan,
                     colors.accentCrimson,
                     colors.accentMaskGreen,
-                    colors.accentCyan,
-                    colors.glassRim
+                    colors.textPrimary
                 )
 
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        val hash = ((c * 37 + r * 17) % 29) / 29f * 0.78f
-                        val dist = kotlin.math.abs(progress - hash)
-                        if (dist < 0.22f) {
-                            val blockAlpha = (1f - dist / 0.22f) * 0.85f
-                            val blockColor = palette[(c + r * 3) % palette.size]
-                            drawRect(
-                                color = blockColor.copy(alpha = blockAlpha),
-                                topLeft = Offset(c * cellW, r * cellH),
-                                size = Size(cellW + 1f, cellH + 1f)
-                            )
-                        }
+                // Scattered organic micro-shards and thin horizontal data slices
+                for (shard in shards) {
+                    val dist = abs(progress - shard.triggerAt)
+                    val window = if (shard.isSlice) 0.18f else 0.24f
+                    if (dist < window) {
+                        val life = 1f - (dist / window)
+                        val alpha = life * (if (shard.isSlice) 0.48f else 0.65f)
+                        drawRect(
+                            color = palette[shard.colorSlot].copy(alpha = alpha),
+                            topLeft = Offset(shard.xFrac * size.width, shard.yFrac * size.height),
+                            size = Size(shard.wFrac * size.width, shard.hFrac * size.height)
+                        )
                     }
                 }
 
-                // Horizontal cyber scanline slice
+                // Dual thin laser scanline sweep (cyan + crimson)
                 val scanY = (1f - progress) * size.height
+                val scanAlpha = (1f - progress) * 0.65f
                 drawRect(
-                    color = colors.accentCyan.copy(alpha = 0.55f * (1f - progress)),
+                    color = colors.accentCyan.copy(alpha = scanAlpha),
                     topLeft = Offset(0f, scanY),
-                    size = Size(size.width, 4f)
+                    size = Size(size.width, 3f)
+                )
+                drawRect(
+                    color = colors.accentCrimson.copy(alpha = scanAlpha * 0.6f),
+                    topLeft = Offset(0f, (scanY + 6f).coerceAtMost(size.height)),
+                    size = Size(size.width, 1.5f)
                 )
             }
         }
