@@ -260,7 +260,7 @@ fun SystemScreen(
                             tone = BadgeTone.ACTIVE,
                             onClick = {
                                 auditionTts.speak(
-                                    "Yo choom — Capri online! Local NPU is warm, let's jack in.",
+                                    "Hey, runner — Capri online! Local NPU is warm, let's jack in.",
                                     ignoreMute = true
                                 )
                             }

@@ -64,7 +64,7 @@ class ReactiveUiLoop @Inject constructor(
             lower.contains("scroll") ||
             lower.contains("select") ||
             lower.contains("open ") && (lower.contains(" and ") || lower.contains(" then "))
-        return isMultiStep && hasUiFollowUp
+        return hasUiFollowUp && (isMultiStep || lower.contains(" and ") || lower.contains(" then "))
     }
 
     suspend fun execute(

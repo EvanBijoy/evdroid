@@ -65,7 +65,7 @@ enum class CapriSpriteState {
 }
 
 private val POKE_LINES = listOf(
-    "Watch the hair, choom!",
+    "Watch the hair, runner!",
     "NPU's purring — give me a real target.",
     "Careful, we're wired straight into your Accessibility tree.",
     "All systems jacked in. Hit me with a command!"

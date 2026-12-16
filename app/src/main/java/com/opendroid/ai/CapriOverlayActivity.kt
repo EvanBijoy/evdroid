@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -96,6 +97,7 @@ class CapriOverlayActivity : ComponentActivity() {
 
     private var ttsEngine: TextToSpeechEngine? = null
     private var launchMode by mutableStateOf(MODE_HUD)
+    private var autoListenCounter by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,6 +109,16 @@ class CapriOverlayActivity : ComponentActivity() {
         launchMode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_HUD
 
         val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
+        tts.onCompletionListener = {
+            if (agentLoop.agentState.value is AgentState.Speaking) {
+                agentLoop.setAgentState(AgentState.Idle)
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED
+            ) {
+                autoListenCounter++
+            }
+        }
         if (agentLoop.onSpeakCallback == null) {
             agentLoop.onSpeakCallback = { text -> tts.speak(text) }
         }
@@ -114,7 +126,7 @@ class CapriOverlayActivity : ComponentActivity() {
             agentLoop.onStopSpeakingCallback = { tts.stop() }
         }
         if (launchMode == MODE_HUD) {
-            tts.speak("Hey, choom!")
+            tts.speak("Hey, runner!")
         }
 
         setContent {
@@ -124,6 +136,7 @@ class CapriOverlayActivity : ComponentActivity() {
             OpenDroidTheme(isDarkTheme = config.isDarkMode) {
                 CapriOverlayHud(
                     mode = launchMode,
+                    autoListenTrigger = autoListenCounter,
                     onDismiss = { finish() },
                     onOpenFullLink = {
                         startActivity(Intent(this, MainActivity::class.java).apply {
@@ -175,6 +188,7 @@ class CapriOverlayActivity : ComponentActivity() {
 @Composable
 private fun CapriOverlayHud(
     mode: String,
+    autoListenTrigger: Int = 0,
     onDismiss: () -> Unit,
     onOpenFullLink: () -> Unit,
     chatViewModel: ChatViewModel = hiltViewModel(),
@@ -212,6 +226,7 @@ private fun CapriOverlayHud(
             messages = messages,
             agentState = agentState,
             tokensPerSec = telemetry.tokensPerSec,
+            autoListenTrigger = autoListenTrigger,
             onSend = { query -> chatViewModel.sendMessage(query, context) },
             onDismiss = onDismiss,
             onOpenFullLink = onOpenFullLink,
@@ -226,6 +241,7 @@ internal fun CapriOverlayCard(
     messages: List<ChatMessage>,
     agentState: AgentState,
     tokensPerSec: Double = 0.0,
+    autoListenTrigger: Int = 0,
     onSend: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenFullLink: () -> Unit,
@@ -272,6 +288,15 @@ internal fun CapriOverlayCard(
             CapriOverlayActivity.MODE_REMEMBER -> {
                 onSend("read screen and remember")
             }
+        }
+    }
+
+    LaunchedEffect(autoListenTrigger) {
+        if (autoListenTrigger > 0 && !isVoiceListening &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            startVoice()
         }
     }
 
@@ -327,9 +352,9 @@ internal fun CapriOverlayCard(
                 val statusLine = when (val s = agentState) {
                     is AgentState.Thinking -> "NPU jacked in — thinking…"
                     is AgentState.ExecutingPlan -> s.currentStepDesc
-                    is AgentState.Listening -> "Listening, choom…"
+                    is AgentState.Listening -> "Listening, runner…"
                     is AgentState.Error -> s.message
-                    else -> pokeLine ?: lastAgent?.text ?: "Yo choom — what are we hitting on this screen?"
+                    else -> pokeLine ?: lastAgent?.text ?: "Yo runner — what are we hitting on this screen?"
                 }
                 Text(
                     text = statusLine,

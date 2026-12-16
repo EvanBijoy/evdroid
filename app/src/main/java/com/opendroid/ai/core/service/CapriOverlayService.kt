@@ -1,25 +1,31 @@
 package com.opendroid.ai.core.service
 
+import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -32,6 +38,7 @@ import com.opendroid.ai.CapriOverlayActivity
 import com.opendroid.ai.CapriOverlayCard
 import com.opendroid.ai.MainActivity
 import com.opendroid.ai.core.agent.AgentLoop
+import com.opendroid.ai.core.agent.AgentState
 import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.data.models.LLMConfig
 import com.opendroid.ai.data.repository.ConversationRepository
@@ -64,6 +71,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var ttsEngine: TextToSpeechEngine? = null
     private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
+    private var autoListenCounter by mutableIntStateOf(0)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,6 +89,16 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
+        tts.onCompletionListener = {
+            if (agentLoop.agentState.value is AgentState.Speaking) {
+                agentLoop.setAgentState(AgentState.Idle)
+            }
+            if (overlayView != null &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ) {
+                autoListenCounter++
+            }
+        }
         agentLoop.onSpeakCallback = { text -> tts.speak(text) }
         agentLoop.onStopSpeakingCallback = { tts.stop() }
     }
@@ -102,7 +120,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     hudOpenedAtMs = System.currentTimeMillis()
                     showOverlay()
                     if (launchMode == CapriOverlayActivity.MODE_HUD) {
-                        ttsEngine?.speak("Hey, choom!")
+                        ttsEngine?.speak("Hey, runner!")
                     }
                 }
             }
@@ -158,6 +176,16 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 val messages = allMessages.filter { it.timestamp >= hudOpenedAtMs }
                 val agentState by agentLoop.agentState.collectAsState()
 
+                // Tuck the overlay out of the way during multi-step UI execution so
+                // ReactiveUiLoop can tap any node or coordinate unobstructed.
+                LaunchedEffect(agentState) {
+                    overlayView?.visibility = if (agentState is AgentState.ExecutingPlan) {
+                        View.GONE
+                    } else {
+                        View.VISIBLE
+                    }
+                }
+
                 OpenDroidTheme(isDarkTheme = config.isDarkMode) {
                     Box(
                         modifier = Modifier
@@ -168,6 +196,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                             mode = launchMode,
                             messages = messages,
                             agentState = agentState,
+                            autoListenTrigger = autoListenCounter,
                             onSend = { query ->
                                 setOverlayFocusable(false)
                                 agentLoop.processQuery(query, this@CapriOverlayService, null)
