@@ -865,8 +865,15 @@ class AgentLoop @Inject constructor(
                     return
                 }
 
-                // 3. Intent Classification
-                val requiresAction = intentClassifier.requiresAction(query)
+                // 3. Intent Classification (force action planning on follow-up corrections after calendar/alarm/timer)
+                val lastActionName = lastExecutedActionsBySession[sessionId]?.action
+                val isDateOrTimeCorrection = lastActionName in setOf(
+                    "CREATE_CALENDAR_EVENT", "UPDATE_CALENDAR_EVENT", "SET_ALARM", "SET_TIMER"
+                ) && Regex(
+                    """(?i)\b(no|nope|actually|instead|make it|change|move|reschedule|should be|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec|202\d|\d{1,2}(?:st|nd|rd|th)?|am|pm)\b"""
+                ).containsMatchIn(query)
+
+                val requiresAction = isDateOrTimeCorrection || intentClassifier.requiresAction(query)
                 if (requiresAction) {
                     lastTurnExecutedAction = true
                     generatePlan(userMsg, context, sessionId)
