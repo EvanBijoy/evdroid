@@ -231,7 +231,8 @@ internal class ToggleDndAction(
 @Singleton
 class SystemActions @Inject constructor(
     private val agentLoop: dagger.Lazy<AgentLoop>,
-    private val visionEngine: dagger.Lazy<com.opendroid.ai.core.agent.VisionEngine>
+    private val visionEngine: dagger.Lazy<com.opendroid.ai.core.agent.VisionEngine>,
+    private val privilegedCommandExecutor: dagger.Lazy<com.opendroid.ai.core.service.PrivilegedCommandExecutor>
 ) {
 
     fun getActions(): List<Action> = listOf(
@@ -272,7 +273,10 @@ class SystemActions @Inject constructor(
         OpenBrowserAction(),
         OpenUrlAction(),
         EnablePrivateModeAction(),
-        ClearBrowserDataAction()
+        ClearBrowserDataAction(),
+        OpenSettingsPageAction(),
+        ShowAlarmsAction(),
+        ForceStopAppAction(privilegedCommandExecutor)
     )
 
     private class ToggleFlashlightAction : Action {
@@ -1137,6 +1141,81 @@ class SystemActions @Inject constructor(
             } catch (e: Exception) {
                 Log.e("ClearBrowserData", "Failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't open browser settings.")
+            }
+        }
+    }
+
+    private class OpenSettingsPageAction : Action {
+        override val name: String = "OPEN_SETTINGS_PAGE"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val page = params["page"]?.lowercase()?.trim() ?: "general"
+            val action = when (page) {
+                "wifi", "wi-fi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+                "bluetooth", "bt" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                "airplane", "flight" -> android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS
+                "location", "gps" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                "battery", "power" -> android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+                "display", "screen" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
+                "sound", "audio", "volume" -> android.provider.Settings.ACTION_SOUND_SETTINGS
+                "apps", "applications" -> android.provider.Settings.ACTION_APPLICATION_SETTINGS
+                "notifications" -> android.provider.Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+                "security", "privacy" -> android.provider.Settings.ACTION_SECURITY_SETTINGS
+                "developer", "dev" -> android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+                else -> android.provider.Settings.ACTION_SETTINGS
+            }
+            return try {
+                val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                context.startActivity(intent)
+                ActionResult(true, "Opened $page settings.", null)
+            } catch (e: Exception) {
+                Log.e("OpenSettingsPage", "Failed: ${e.message}")
+                ActionResult(false, null, "Couldn't open $page settings.")
+            }
+        }
+    }
+
+    private class ShowAlarmsAction : Action {
+        override val name: String = "SHOW_ALARMS"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            return try {
+                val intent = Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                ActionResult(true, "Here are your alarms.", null)
+            } catch (e: Exception) {
+                Log.e("ShowAlarms", "Failed: ${e.message}")
+                ActionResult(false, null, "Couldn't open the clock app.")
+            }
+        }
+    }
+
+    private class ForceStopAppAction(
+        private val executor: dagger.Lazy<com.opendroid.ai.core.service.PrivilegedCommandExecutor>
+    ) : Action {
+        override val name: String = "FORCE_STOP_APP"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val appQuery = params["appName"]?.trim() ?: params["packageName"]?.trim().orEmpty()
+            if (appQuery.isBlank()) {
+                return ActionResult(false, null, "Specify which app to force stop.")
+            }
+            val pm = context.packageManager
+            val pkg = if (appQuery.contains('.')) {
+                appQuery
+            } else {
+                pm.getInstalledApplications(0)
+                    .firstOrNull {
+                        pm.getApplicationLabel(it).toString().equals(appQuery, ignoreCase = true) ||
+                            pm.getApplicationLabel(it).toString().contains(appQuery, ignoreCase = true)
+                    }?.packageName
+            } ?: return ActionResult(false, null, "Couldn't find installed app '$appQuery'.")
+
+            val safePkg = pkg.replace(Regex("[^a-zA-Z0-9._]"), "")
+            val res = executor.get().execute("am force-stop $safePkg")
+            return if (res.exitCode == 0) {
+                ActionResult(true, "Force-stopped $appQuery.", null)
+            } else {
+                ActionResult(false, null, "Shizuku couldn't force-stop $appQuery: ${res.stderr.ifBlank { "check Shizuku permission" }}")
             }
         }
     }

@@ -44,6 +44,8 @@ class CalendarActions @Inject constructor(
 
     fun getActions(): List<Action> = listOf(
         CreateCalendarEventAction(),
+        UpdateCalendarEventAction(),
+        DeleteCalendarEventAction(),
         SetAlarmAction(),
         SetTimerAction(),
         AddNoteAction(memoryRepository),
@@ -794,6 +796,138 @@ class CalendarActions @Inject constructor(
             } catch (e: Exception) {
                 Log.e("SaveSensitiveInfo", "Failed to save sensitive info: ${e.message}")
                 ActionResult(false, null, "Couldn't encrypt and store sensitive data.")
+            }
+        }
+    }
+
+    internal class UpdateCalendarEventAction(private val clock: Clock = Clock.systemDefaultZone()) : Action {
+        override val name: String = "UPDATE_CALENDAR_EVENT"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val titleQuery = params["title"]?.trim().orEmpty()
+            if (titleQuery.isBlank()) {
+                return ActionResult(false, null, "Tell me which event title to update.")
+            }
+            val hasWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            val hasRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasWrite || !hasRead) {
+                return ActionResult(false, null, "Calendar permission isn't granted yet. Enable Google Calendar Access in RIG.")
+            }
+            return try {
+                val projection = arrayOf(
+                    CalendarContract.Events._ID,
+                    CalendarContract.Events.TITLE,
+                    CalendarContract.Events.DTSTART,
+                    CalendarContract.Events.DTEND
+                )
+                val selection = "${CalendarContract.Events.DELETED} = 0 AND LOWER(${CalendarContract.Events.TITLE}) LIKE ?"
+                val args = arrayOf("%${titleQuery.lowercase()}%")
+                var eventId: Long? = null
+                var matchedTitle = titleQuery
+                var oldStart = 0L
+                var oldEnd = 0L
+                context.contentResolver.query(
+                    CalendarContract.Events.CONTENT_URI,
+                    projection,
+                    selection,
+                    args,
+                    "${CalendarContract.Events.DTSTART} DESC"
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        eventId = cursor.getLong(0)
+                        matchedTitle = cursor.getString(1) ?: titleQuery
+                        oldStart = cursor.getLong(2)
+                        oldEnd = cursor.getLong(3)
+                    }
+                }
+                val id = eventId ?: return ActionResult(false, null, "Couldn't find an event matching '$titleQuery'.")
+                val values = ContentValues()
+                params["newTitle"]?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    values.put(CalendarContract.Events.TITLE, it)
+                    matchedTitle = it
+                }
+                val dateTimeText = listOfNotNull(params["newDate"] ?: params["date"], params["newTime"] ?: params["time"])
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                if (dateTimeText.isNotBlank()) {
+                    val moment = parseEventMoment(params["newDate"] ?: params["date"], dateTimeText, clock)
+                        ?: return ActionResult(false, null, "Couldn't parse the new date/time '$dateTimeText'.")
+                    val oldDurationMs = (oldEnd - oldStart).takeIf { it > 0L } ?: (DEFAULT_EVENT_SECONDS * 1000L)
+                    val begin = if (moment.hasTime) moment.begin else moment.begin.toLocalDate().atStartOfDay(ZoneOffset.UTC)
+                    val beginMs = begin.toInstant().toEpochMilli()
+                    val endMs = if (moment.hasTime) beginMs + oldDurationMs else begin.plusDays(1).toInstant().toEpochMilli()
+                    values.put(CalendarContract.Events.DTSTART, beginMs)
+                    values.put(CalendarContract.Events.DTEND, endMs)
+                    values.put(CalendarContract.Events.ALL_DAY, if (moment.hasTime) 0 else 1)
+                }
+                if (values.size() == 0) {
+                    return ActionResult(false, null, "Tell me what to change (new date, time, or title).")
+                }
+                val updated = context.contentResolver.update(
+                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
+                    values,
+                    null,
+                    null
+                )
+                if (updated > 0) {
+                    ActionResult(true, "Updated '$matchedTitle' on your calendar.", null)
+                } else {
+                    ActionResult(false, null, "Couldn't update '$matchedTitle'.")
+                }
+            } catch (e: Exception) {
+                Log.e("UpdateCalendar", "Failed: ${e.message}")
+                ActionResult(false, null, "Couldn't update that calendar event.")
+            }
+        }
+    }
+
+    internal class DeleteCalendarEventAction : Action {
+        override val name: String = "DELETE_CALENDAR_EVENT"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val titleQuery = params["title"]?.trim().orEmpty()
+            if (titleQuery.isBlank()) {
+                return ActionResult(false, null, "Tell me which event title to delete.")
+            }
+            val hasWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            val hasRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasWrite || !hasRead) {
+                return ActionResult(false, null, "Calendar permission isn't granted yet. Enable Google Calendar Access in RIG.")
+            }
+            return try {
+                val projection = arrayOf(CalendarContract.Events._ID, CalendarContract.Events.TITLE)
+                val selection = "${CalendarContract.Events.DELETED} = 0 AND LOWER(${CalendarContract.Events.TITLE}) LIKE ?"
+                val args = arrayOf("%${titleQuery.lowercase()}%")
+                var eventId: Long? = null
+                var matchedTitle = titleQuery
+                context.contentResolver.query(
+                    CalendarContract.Events.CONTENT_URI,
+                    projection,
+                    selection,
+                    args,
+                    "${CalendarContract.Events.DTSTART} DESC"
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        eventId = cursor.getLong(0)
+                        matchedTitle = cursor.getString(1) ?: titleQuery
+                    }
+                }
+                val id = eventId ?: return ActionResult(false, null, "Couldn't find an event matching '$titleQuery'.")
+                val deleted = context.contentResolver.delete(
+                    ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id),
+                    null,
+                    null
+                )
+                if (deleted > 0) {
+                    ActionResult(true, "Removed '$matchedTitle' from your calendar.", null)
+                } else {
+                    ActionResult(false, null, "Couldn't remove '$matchedTitle'.")
+                }
+            } catch (e: Exception) {
+                Log.e("DeleteCalendar", "Failed: ${e.message}")
+                ActionResult(false, null, "Couldn't delete that calendar event.")
             }
         }
     }

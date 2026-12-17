@@ -27,6 +27,8 @@ class MediaActions @Inject constructor(
         NextTrackAction(),
         PrevTrackAction(),
         SetVolumeMusicAction(),
+        NowPlayingInfoAction(),
+        SeekMediaAction(),
         PlayYoutubeAction(playbackVerifier),
         TakePhotoAction(),
         RecordVideoAction()
@@ -44,11 +46,29 @@ class MediaActions @Inject constructor(
                 if (normalizedApp !in setOf("spotify", "youtube", "local")) {
                     return ActionResult(false, null, "That music app is not supported.")
                 }
+
+                // 1. Prefer direct background MediaController.playFromSearch when a session is active (no UI switch)
+                if (query.isNotBlank() && MediaSessionHelper.playFromActiveSession(context, normalizedApp, query)) {
+                    if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
+                        return ActionResult(true, "Playing '$query' in the background!", null)
+                    }
+                }
+
                 val encQuery = URLEncoder.encode(query, "UTF-8")
                 val intent = when (normalizedApp) {
                     "spotify" -> {
-                        Intent(Intent.ACTION_VIEW, "spotify:search:$encQuery".toUri()).apply {
+                        val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                            setPackage("com.spotify.music")
+                            putExtra(android.app.SearchManager.QUERY, query)
+                            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        if (searchIntent.resolveActivity(context.packageManager) != null && query.isNotBlank()) {
+                            searchIntent
+                        } else {
+                            Intent(Intent.ACTION_VIEW, "spotify:search:$encQuery".toUri()).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
                         }
                     }
                     "youtube" -> {
@@ -145,6 +165,37 @@ class MediaActions @Inject constructor(
             } catch (e: Exception) {
                 Log.e("SetVolumeMusic", "Volume failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't change the music volume.")
+            }
+        }
+    }
+
+    private class NowPlayingInfoAction : Action {
+        override val name: String = "NOW_PLAYING_INFO"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val info = MediaSessionHelper.getActiveNowPlaying(context)
+                ?: return ActionResult(false, null, "Nothing is playing right now, or notification access isn't granted.")
+            val state = if (info.isPlaying) "Playing" else "Paused"
+            val by = if (info.artist.isNotBlank()) " by ${info.artist}" else ""
+            return ActionResult(true, "$state '${info.title}'$by on ${info.appLabel}.", null)
+        }
+    }
+
+    private class SeekMediaAction : Action {
+        override val name: String = "SEEK_MEDIA"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val seconds = params["seconds"]?.toLongOrNull() ?: 0L
+            val info = MediaSessionHelper.getActiveNowPlaying(context)
+                ?: return ActionResult(false, null, "No active media session to seek.")
+            val deltaMs = seconds * 1000L
+            val targetMs = if (params["mode"]?.lowercase() == "absolute") {
+                deltaMs
+            } else {
+                (info.positionMs + deltaMs).coerceAtLeast(0L)
+            }
+            return if (MediaSessionHelper.seekTo(context, targetMs)) {
+                ActionResult(true, "Seeked '${info.title}'.", null)
+            } else {
+                ActionResult(false, null, "Couldn't seek the current track.")
             }
         }
     }

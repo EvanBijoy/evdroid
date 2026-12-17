@@ -1,0 +1,119 @@
+package com.opendroid.ai.actions
+
+import android.app.SearchManager
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Bundle
+import android.provider.MediaStore
+import com.opendroid.ai.core.service.OpenDroidNotificationListener
+
+data class NowPlayingInfo(
+    val packageName: String,
+    val appLabel: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val isPlaying: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val albumArt: Bitmap?
+)
+
+object MediaSessionHelper {
+
+    private fun getControllers(context: Context): List<MediaController> {
+        val manager = context.getSystemService(MediaSessionManager::class.java) ?: return emptyList()
+        val listener = ComponentName(context, OpenDroidNotificationListener::class.java)
+        return try {
+            manager.getActiveSessions(listener)
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+    }
+
+    private fun pickPrimaryController(context: Context): MediaController? {
+        val controllers = getControllers(context)
+        return controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: controllers.firstOrNull { it.metadata != null }
+            ?: controllers.firstOrNull()
+    }
+
+    fun getActiveNowPlaying(context: Context): NowPlayingInfo? {
+        val controller = pickPrimaryController(context) ?: return null
+        val meta = controller.metadata ?: return null
+        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() } ?: return null
+        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: ""
+        val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
+        val art = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        val state = controller.playbackState
+        val isPlaying = state?.state == PlaybackState.STATE_PLAYING
+        val positionMs = state?.position ?: 0L
+        val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
+        val appLabel = when (controller.packageName) {
+            "com.spotify.music" -> "SPOTIFY"
+            "com.google.android.apps.youtube.music" -> "YT MUSIC"
+            "com.google.android.youtube" -> "YOUTUBE"
+            else -> controller.packageName.substringAfterLast('.').uppercase()
+        }
+        return NowPlayingInfo(
+            packageName = controller.packageName,
+            appLabel = appLabel,
+            title = title,
+            artist = artist,
+            album = album,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            albumArt = art
+        )
+    }
+
+    fun togglePlayPause(context: Context): Boolean {
+        val controller = pickPrimaryController(context) ?: return false
+        val isPlaying = controller.playbackState?.state == PlaybackState.STATE_PLAYING
+        if (isPlaying) controller.transportControls.pause() else controller.transportControls.play()
+        return true
+    }
+
+    fun skipNext(context: Context): Boolean {
+        val controller = pickPrimaryController(context) ?: return false
+        controller.transportControls.skipToNext()
+        return true
+    }
+
+    fun skipPrevious(context: Context): Boolean {
+        val controller = pickPrimaryController(context) ?: return false
+        controller.transportControls.skipToPrevious()
+        return true
+    }
+
+    fun seekTo(context: Context, positionMs: Long): Boolean {
+        val controller = pickPrimaryController(context) ?: return false
+        controller.transportControls.seekTo(positionMs.coerceAtLeast(0L))
+        return true
+    }
+
+    fun playFromActiveSession(context: Context, app: String, query: String): Boolean {
+        if (query.isBlank()) return false
+        val controllers = getControllers(context)
+        val target = controllers.firstOrNull { controller ->
+            AndroidMediaPlaybackVerifier.isTargetApp(controller.packageName, app)
+        } ?: return false
+        val extras = Bundle().apply {
+            putString(SearchManager.QUERY, query)
+            putString(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+        }
+        target.transportControls.playFromSearch(query, extras)
+        return true
+    }
+}

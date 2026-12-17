@@ -329,5 +329,87 @@ class OpenDroidNotificationListener : NotificationListenerService() {
             null
         }
     }
+
+    /**
+     * Replies inline to the most recent active notification matching [target] (sender name or app)
+     * via Android's RemoteInput API without opening the target app.
+     */
+    fun replyToNotification(target: String, message: String): Result<String> {
+        val sbns = try {
+            activeNotifications?.toList().orEmpty()
+        } catch (e: Exception) {
+            return Result.failure(IllegalStateException("Couldn't read active notifications."))
+        }
+        val query = target.trim().lowercase()
+        val candidates = sbns
+            .filter { it.packageName != packageName }
+            .sortedByDescending { it.postTime }
+
+        for (sbn in candidates) {
+            val notif = sbn.notification ?: continue
+            val extras = notif.extras
+            val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+            val pkg = sbn.packageName.lowercase()
+            val matches = query.isBlank() ||
+                title.lowercase().contains(query) ||
+                pkg.contains(query) ||
+                text.lowercase().contains(query)
+            if (!matches) continue
+
+            val replyAction = notif.actions?.firstOrNull { action ->
+                action.remoteInputs?.isNotEmpty() == true && action.actionIntent != null
+            } ?: continue
+
+            val remoteInputs = replyAction.remoteInputs ?: continue
+            val fillInIntent = android.content.Intent()
+            val bundle = android.os.Bundle().apply {
+                remoteInputs.forEach { putCharSequence(it.resultKey, message) }
+            }
+            android.app.RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, bundle)
+            return try {
+                replyAction.actionIntent.send(this, 0, fillInIntent)
+                val who = title.ifBlank { sbn.packageName.substringAfterLast('.') }
+                Result.success("Replied to $who.")
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+        return Result.failure(IllegalStateException("No replyable notification found matching '$target'."))
+    }
+
+    /** Returns a compact grouped summary of currently active notifications. */
+    fun summarizeActiveNotifications(maxItems: Int = 8): String {
+        val sbns = try {
+            activeNotifications?.toList().orEmpty()
+        } catch (_: Exception) {
+            return "Notification listener isn't connected."
+        }
+        val items = sbns
+            .filter { sbn ->
+                sbn.packageName != packageName &&
+                    (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT == 0)
+            }
+            .sortedByDescending { it.postTime }
+            .take(maxItems)
+            .mapNotNull { sbn ->
+                val extras = sbn.notification?.extras ?: return@mapNotNull null
+                val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+                val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                if (title.isBlank() && text.isBlank()) return@mapNotNull null
+                val appLabel = try {
+                    val info = packageManager.getApplicationInfo(sbn.packageName, 0)
+                    packageManager.getApplicationLabel(info).toString()
+                } catch (_: Exception) {
+                    sbn.packageName.substringAfterLast('.')
+                }
+                if (text.isNotBlank()) "[$appLabel] $title: ${text.take(90)}" else "[$appLabel] $title"
+            }
+        return if (items.isEmpty()) {
+            "All clear, no active notifications."
+        } else {
+            items.joinToString("\n")
+        }
+    }
 }
 

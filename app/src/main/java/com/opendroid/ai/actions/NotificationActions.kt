@@ -29,7 +29,9 @@ class NotificationActions @Inject constructor(
     fun getActions(): List<Action> = listOf(
         ReadNotificationsAction(notificationDao),
         AutoReplyToggleAction(settingsRepository),
-        DismissNotificationAction(notificationDao, notificationHistoryCleaner::clearHistory)
+        DismissNotificationAction(notificationDao, notificationHistoryCleaner::clearHistory),
+        ReplyNotificationAction(),
+        SummarizeNotificationsAction()
     )
 }
 
@@ -197,5 +199,34 @@ internal class DismissNotificationAction(
             Log.e("NotificationActions", "Failed to dismiss notifications: ${e.message}")
             ActionResult(false, error = "Couldn't dismiss notifications right now.")
         }
+    }
+}
+
+internal class ReplyNotificationAction : Action {
+    override val name: String = "REPLY_NOTIFICATION"
+
+    override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+        val target = params["target"]?.trim() ?: params["sender"]?.trim() ?: params["app"]?.trim() ?: ""
+        val message = params["message"]?.trim().orEmpty()
+        if (message.isBlank()) {
+            return ActionResult(false, error = "Reply message cannot be empty.")
+        }
+        val listener = com.opendroid.ai.core.service.OpenDroidNotificationListener.getInstance()
+            ?: return ActionResult(false, error = "Notification Access isn't enabled. Grant it in RIG.")
+        return listener.replyToNotification(target, message).fold(
+            onSuccess = { summary -> ActionResult(true, summary, null) },
+            onFailure = { err -> ActionResult(false, error = err.message ?: "Couldn't send inline reply.") }
+        )
+    }
+}
+
+internal class SummarizeNotificationsAction : Action {
+    override val name: String = "SUMMARIZE_NOTIFICATIONS"
+
+    override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+        val listener = com.opendroid.ai.core.service.OpenDroidNotificationListener.getInstance()
+            ?: return ActionResult(false, error = "Notification Access isn't enabled. Grant it in RIG.")
+        val count = params["count"]?.toIntOrNull()?.coerceIn(1, 15) ?: 8
+        return ActionResult(true, listener.summarizeActiveNotifications(count), null)
     }
 }

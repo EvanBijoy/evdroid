@@ -262,6 +262,28 @@ object ActionSchema {
             category = ActionCategory.SYSTEM
         ),
         ActionDefinition(
+            name = "OPEN_SETTINGS_PAGE",
+            description = "Opens a specific Android Settings page (wifi, bluetooth, airplane, location, battery, display, sound, apps, notifications, security, developer, general)",
+            params = listOf(ParamDefinition("page", ParamType.STRING, true, "Settings page key")),
+            examples = listOf("open wifi settings", "open battery saver settings", "open bluetooth settings"),
+            category = ActionCategory.SYSTEM
+        ),
+        ActionDefinition(
+            name = "SHOW_ALARMS",
+            description = "Opens the Clock app to show existing alarms",
+            params = emptyList(),
+            examples = listOf("show my alarms", "check alarms"),
+            category = ActionCategory.SYSTEM
+        ),
+        ActionDefinition(
+            name = "FORCE_STOP_APP",
+            description = "Force-stops a misbehaving or background-draining app via Shizuku",
+            params = listOf(ParamDefinition("appName", ParamType.STRING, true, "App name or package name")),
+            examples = listOf("force stop Instagram", "kill Spotify"),
+            category = ActionCategory.SYSTEM,
+            neverAutoApprove = true
+        ),
+        ActionDefinition(
             name = "ANALYZE_SCREENSHOT",
             description = "Takes screenshot and analyzes screen content with AI vision",
             params = listOf(ParamDefinition("question", ParamType.STRING, false, "What to analyze", defaultValue = "What do you see on screen?")),
@@ -436,6 +458,15 @@ object ActionSchema {
             examples = listOf("read my emails", "check inbox"),
             category = ActionCategory.COMMUNICATION
         ),
+        ActionDefinition(
+            name = "LOOKUP_CONTACT",
+            description = "Looks up a contact's phone number and email address from device contacts",
+            params = listOf(
+                ParamDefinition("name", ParamType.STRING, true, "Contact name to search")
+            ),
+            examples = listOf("look up Rohan's number", "find Mom's email"),
+            category = ActionCategory.COMMUNICATION
+        ),
 
         // ── PRODUCTIVITY ────────────────────────────────
 
@@ -530,6 +561,28 @@ object ActionSchema {
             params = emptyList(),
             examples = listOf("events this month", "monthly calendar"),
             category = ActionCategory.PRODUCTIVITY
+        ),
+        ActionDefinition(
+            name = "UPDATE_CALENDAR_EVENT",
+            description = "Updates an existing calendar event's date, time, or title",
+            params = listOf(
+                ParamDefinition("title", ParamType.STRING, true, "Existing event title to match"),
+                ParamDefinition("newDate", ParamType.STRING, false, "New date (YYYY-MM-DD or natural date)"),
+                ParamDefinition("newTime", ParamType.STRING, false, "New time (HH:MM or natural time)"),
+                ParamDefinition("newTitle", ParamType.STRING, false, "Optional new title")
+            ),
+            examples = listOf("move my 3pm meeting to 4pm", "reschedule Ghost Registration to tomorrow"),
+            category = ActionCategory.PRODUCTIVITY
+        ),
+        ActionDefinition(
+            name = "DELETE_CALENDAR_EVENT",
+            description = "Deletes an existing calendar event matching title",
+            params = listOf(
+                ParamDefinition("title", ParamType.STRING, true, "Event title to delete")
+            ),
+            examples = listOf("delete Ghost Registration from my calendar", "cancel the 3pm meeting"),
+            category = ActionCategory.PRODUCTIVITY,
+            neverAutoApprove = true
         ),
         ActionDefinition(
             name = "CREATE_TASK",
@@ -830,6 +883,23 @@ object ActionSchema {
             description = "Sets music volume level",
             params = listOf(ParamDefinition("level", ParamType.STRING, true, "Volume level 0-100")),
             examples = listOf("music volume 50"),
+            category = ActionCategory.MEDIA
+        ),
+        ActionDefinition(
+            name = "NOW_PLAYING_INFO",
+            description = "Checks what song or media is currently playing on the device",
+            params = emptyList(),
+            examples = listOf("what's playing right now", "what song is this"),
+            category = ActionCategory.MEDIA
+        ),
+        ActionDefinition(
+            name = "SEEK_MEDIA",
+            description = "Seeks forward or backward in the active media track",
+            params = listOf(
+                ParamDefinition("seconds", ParamType.INT, true, "Seconds to seek (negative for rewind)"),
+                ParamDefinition("mode", ParamType.STRING, false, "relative or absolute", defaultValue = "relative")
+            ),
+            examples = listOf("skip forward 30 seconds", "rewind 15 seconds"),
             category = ActionCategory.MEDIA
         ),
         ActionDefinition(
@@ -1335,93 +1405,24 @@ object ActionSchema {
             category = ActionCategory.NOTIFICATION,
             neverAutoApprove = true
         ),
-
-        // ── SOCIAL MEDIA MANAGEMENT ─────────────────────────
-
         ActionDefinition(
-            name = "SOCIAL_SHOW_PERFORMANCE",
-            description = "Shows overall social media performance, reach, and follower metrics across connected accounts",
+            name = "REPLY_NOTIFICATION",
+            description = "Replies inline to an active WhatsApp, Telegram, or SMS notification without opening the app",
             params = listOf(
-                ParamDefinition("days", ParamType.INT, false, "Time range in days (default: 7)", defaultValue = 7)
+                ParamDefinition("target", ParamType.STRING, true, "Sender name or app name"),
+                ParamDefinition("message", ParamType.STRING, true, "Reply message text")
             ),
-            examples = listOf(
-                "show my social media performance", "how are my social accounts doing",
-                "how many new followers did i gain this week", "which platform is performing best"
-            ),
-            category = ActionCategory.SOCIAL
+            examples = listOf("reply to Rohan's notification saying on my way", "reply on WhatsApp saying ok"),
+            category = ActionCategory.NOTIFICATION
         ),
         ActionDefinition(
-            name = "SOCIAL_CREATE_POST",
-            description = "Creates and drafts a platform-adapted social media post",
+            name = "SUMMARIZE_NOTIFICATIONS",
+            description = "Summarizes currently active notifications across apps",
             params = listOf(
-                ParamDefinition("topic", ParamType.STRING, true, "Topic or announcement to write about"),
-                ParamDefinition("platform", ParamType.STRING, false, "Target platform (X, Instagram, LinkedIn, Telegram, Discord, Facebook, YouTube)", defaultValue = "X"),
-                ParamDefinition("tone", ParamType.ENUM, false, "Tone of the post", listOf("professional", "casual", "excited", "technical", "minimal"), defaultValue = "professional")
+                ParamDefinition("count", ParamType.INT, false, "Max notifications to include", defaultValue = 8)
             ),
-            examples = listOf(
-                "create a post announcing OpenDroid v1.1", "write an announcement for OpenDroid",
-                "draft an instagram post about the new release", "post on x about our update"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_SCHEDULE_POST",
-            description = "Schedules a drafted post for future publication",
-            params = listOf(
-                ParamDefinition("postId", ParamType.STRING, true, "ID of the post to schedule"),
-                ParamDefinition("hours", ParamType.INT, false, "Hours from now to schedule (default: 24)", defaultValue = 24)
-            ),
-            examples = listOf("schedule this for tomorrow", "schedule post 12 for 5 hours from now"),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CHECK_INBOX",
-            description = "Checks unified social inbox for unread interactions, mentions, and urgent messages",
-            params = emptyList(),
-            examples = listOf(
-                "check my social inbox", "what happened on my social accounts today",
-                "show my social mentions", "any new interactions"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_DRAFT_REPLIES",
-            description = "Drafts context-aware grounded AI replies for unanswered social comments",
-            params = emptyList(),
-            examples = listOf(
-                "draft replies to all unanswered questions", "reply to recent comments",
-                "find comments asking about the release and draft replies"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_SHOW_TOP_CONTENT",
-            description = "Identifies and displays top-performing social posts based on engagement and reach",
-            params = emptyList(),
-            examples = listOf("show me my best-performing post this month", "what was my top content", "top posts"),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CREATE_REPORT",
-            description = "Generates an executive weekly social media report with AI insights and recommendations",
-            params = emptyList(),
-            examples = listOf("create a weekly social report", "generate social report", "export social performance"),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CREATE_CAMPAIGN",
-            description = "Generates an end-to-end multi-platform marketing campaign strategy with scheduled post drafts",
-            params = listOf(
-                ParamDefinition("name", ParamType.STRING, false, "Campaign name", defaultValue = "OpenDroid Launch"),
-                ParamDefinition("objective", ParamType.STRING, false, "Core campaign objective", defaultValue = "Drive adoption and awareness"),
-                ParamDefinition("days", ParamType.INT, false, "Duration in days", defaultValue = 7)
-            ),
-            examples = listOf(
-                "create a campaign for the next OpenDroid release",
-                "create a one-week campaign for OpenDroid v1.1",
-                "plan a social media campaign"
-            ),
-            category = ActionCategory.SOCIAL
+            examples = listOf("summarize my notifications", "any important messages?"),
+            category = ActionCategory.NOTIFICATION
         )
     )
 

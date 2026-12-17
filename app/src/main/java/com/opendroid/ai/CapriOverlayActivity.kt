@@ -43,6 +43,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +68,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import com.opendroid.ai.actions.MediaSessionHelper
+import com.opendroid.ai.actions.NowPlayingInfo
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -378,6 +388,41 @@ internal fun CapriOverlayCard(
                         .background(crtCyan.copy(alpha = 0.35f))
                 )
 
+                // Live Media / Spotify Relic HUD Banner
+                var nowPlaying by remember { mutableStateOf<NowPlayingInfo?>(MediaSessionHelper.getActiveNowPlaying(context)) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        nowPlaying = MediaSessionHelper.getActiveNowPlaying(context)
+                        kotlinx.coroutines.delay(1000L)
+                    }
+                }
+                nowPlaying?.let { np ->
+                    NowPlayingHudBanner(
+                        info = np,
+                        crtCyan = crtCyan,
+                        crtTextCyan = crtTextCyan,
+                        crtCrimson = crtCrimson,
+                        onPrev = {
+                            MediaSessionHelper.skipPrevious(context)
+                            nowPlaying = MediaSessionHelper.getActiveNowPlaying(context)
+                        },
+                        onTogglePlay = {
+                            MediaSessionHelper.togglePlayPause(context)
+                            nowPlaying = MediaSessionHelper.getActiveNowPlaying(context)
+                        },
+                        onNext = {
+                            MediaSessionHelper.skipNext(context)
+                            nowPlaying = MediaSessionHelper.getActiveNowPlaying(context)
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(crtCyan.copy(alpha = 0.25f))
+                    )
+                }
+
                 // Live response / status area (scrollable)
                 Column(
                     modifier = Modifier
@@ -593,6 +638,128 @@ internal fun CapriOverlayCard(
                 triggerKey = swirlTriggerKey,
                 modifier = Modifier.size(120.dp, 108.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingHudBanner(
+    info: NowPlayingInfo,
+    crtCyan: Color,
+    crtTextCyan: Color,
+    crtCrimson: Color,
+    onPrev: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit
+) {
+    val progress = if (info.durationMs > 0L) {
+        (info.positionMs.toFloat() / info.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0A1017))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(38.dp),
+                shape = CutCornerShape(6.dp),
+                color = Color(0xFF111620),
+                border = BorderStroke(1.dp, crtCyan.copy(alpha = 0.6f))
+            ) {
+                val bmp = info.albumArt
+                if (bmp != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = info.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = crtCrimson,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${info.appLabel} // ${if (info.isPlaying) "LIVE" else "PAUSED"}",
+                    style = MonoTelemetryStyle,
+                    color = if (info.isPlaying) Color(0xFF10E84B) else crtCrimson,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = info.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = crtTextCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (info.artist.isNotBlank()) {
+                    Text(
+                        text = info.artist,
+                        style = MonoTelemetryStyle,
+                        color = Color(0xFF8B9BB4),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onPrev, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.SkipPrevious,
+                        contentDescription = "Previous",
+                        tint = crtCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = if (info.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = if (info.isPlaying) "Pause" else "Play",
+                        tint = crtCrimson,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.SkipNext,
+                        contentDescription = "Next",
+                        tint = crtCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        if (info.durationMs > 0L) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(crtCyan.copy(alpha = 0.2f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(crtCrimson)
+                )
+            }
         }
     }
 }

@@ -111,7 +111,8 @@ class CommunicationActions internal constructor(
         SendWhatsAppGroupAction(),
         MakeVideoCallAction(),
         ReadMessagesAction(),
-        ReadEmailsAction()
+        ReadEmailsAction(),
+        LookupContactAction()
     )
 
     companion object {
@@ -749,6 +750,66 @@ class CommunicationActions internal constructor(
             } catch (e: Exception) {
                 Log.e("ReadEmails", "Failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't open the email app.")
+            }
+        }
+    }
+
+    private class LookupContactAction : Action {
+        override val name: String = "LOOKUP_CONTACT"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val query = params["name"]?.trim() ?: params["query"]?.trim().orEmpty()
+            if (query.isBlank()) {
+                return ActionResult(false, null, "Give me a contact name to look up.")
+            }
+            val hasContacts = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.READ_CONTACTS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasContacts) {
+                return ActionResult(false, null, "Contacts permission isn't granted.")
+            }
+            return try {
+                val results = mutableListOf<String>()
+                context.contentResolver.query(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                    ),
+                    "LOWER(${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME}) LIKE ?",
+                    arrayOf("%${query.lowercase()}%"),
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && results.size < 5) {
+                        val name = cursor.getString(0) ?: continue
+                        val phone = cursor.getString(1) ?: continue
+                        results.add("$name: $phone")
+                    }
+                }
+                context.contentResolver.query(
+                    android.provider.ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                    arrayOf(
+                        android.provider.ContactsContract.CommonDataKinds.Email.DISPLAY_NAME,
+                        android.provider.ContactsContract.CommonDataKinds.Email.ADDRESS
+                    ),
+                    "LOWER(${android.provider.ContactsContract.CommonDataKinds.Email.DISPLAY_NAME}) LIKE ?",
+                    arrayOf("%${query.lowercase()}%"),
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && results.size < 8) {
+                        val name = cursor.getString(0) ?: continue
+                        val email = cursor.getString(1) ?: continue
+                        results.add("$name <$email>")
+                    }
+                }
+                if (results.isEmpty()) {
+                    ActionResult(false, null, "No contact found matching '$query'.")
+                } else {
+                    ActionResult(true, results.distinct().joinToString("; "), null)
+                }
+            } catch (e: Exception) {
+                Log.e("LookupContact", "Failed: ${e.message}")
+                ActionResult(false, null, "Couldn't look up contacts right now.")
             }
         }
     }
