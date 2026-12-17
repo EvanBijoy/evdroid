@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.opendroid.ai.accessibility.OpenDroidAccessibilityService
+import com.opendroid.ai.actions.CalendarActions
 import com.opendroid.ai.core.llm.ProviderCatalog
 import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.ui.components.BadgeTone
@@ -101,6 +102,10 @@ fun SystemScreen(
     var voiceMuted by remember {
         mutableStateOf(prefs.getBoolean(TextToSpeechEngine.KEY_VOICE_MUTED, false))
     }
+    var selectedCalendarLabel by remember {
+        mutableStateOf(CalendarActions.getPreferredCalendarLabel(context))
+    }
+    var showCalendarPicker by remember { mutableStateOf(false) }
     var focusBouncerEnabled by remember {
         mutableStateOf(prefs.getBoolean(com.opendroid.ai.core.agent.FocusGuard.PREF_FOCUS_BOUNCER_ENABLED, true))
     }
@@ -241,6 +246,16 @@ fun SystemScreen(
                                 )
                             }
                         )
+                        if (calendarOk) {
+                            HairlineDivider()
+                            StatusRow(
+                                title = "Default Calendar",
+                                subtitle = selectedCalendarLabel ?: "Auto (Primary)",
+                                badgeText = "Select",
+                                tone = BadgeTone.ACTIVE,
+                                onClick = { showCalendarPicker = true }
+                            )
+                        }
                     }
                 }
             }
@@ -394,6 +409,70 @@ fun SystemScreen(
                     }
                 }
             }
+        }
+
+        if (showCalendarPicker) {
+            val calendars = remember { CalendarActions.listWritableCalendars(context) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showCalendarPicker = false },
+                containerColor = colors.surface,
+                title = {
+                    Text(
+                        text = "Default Calendar",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Auto (Primary)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.accentMaskGreen,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    CalendarActions.setPreferredCalendar(context, null, null)
+                                    selectedCalendarLabel = null
+                                    showCalendarPicker = false
+                                }
+                                .padding(vertical = 8.dp)
+                        )
+                        calendars.forEach { cal ->
+                            HairlineDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val label = cal.accountName.ifBlank { cal.displayName }
+                                        CalendarActions.setPreferredCalendar(context, cal.id, label)
+                                        selectedCalendarLabel = label
+                                        showCalendarPicker = false
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = cal.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.textPrimary
+                                )
+                                if (cal.accountName.isNotBlank()) {
+                                    Text(
+                                        text = cal.accountName,
+                                        style = MonoTelemetryStyle,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showCalendarPicker = false }) {
+                        Text("Close", color = colors.textSecondary)
+                    }
+                }
+            )
         }
     }
 }

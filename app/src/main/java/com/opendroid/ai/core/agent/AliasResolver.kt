@@ -664,6 +664,11 @@ object AliasResolver {
     fun isScreenAnalyzeRequest(input: String): Boolean {
         val lower = input.lowercase().trim()
         if (lower.startsWith("open ") || lower.contains(" and open ")) return false
+        val hasFollowUpAction = listOf(
+            "add ", "create ", "schedule", "calendar", "remind",
+            "alarm", "save ", "note ", "send ", "reply", "book "
+        ).any { lower.contains(it) }
+        if (hasFollowUpAction) return false
         return lower.contains("scan screen") ||
             lower.contains("scan my screen") ||
             lower.contains("scan the screen") ||
@@ -680,6 +685,9 @@ object AliasResolver {
 
     fun resolveCalendarQuery(input: String): ActionHint? {
         val lower = input.lowercase().trim()
+        if (lower.contains("add ") || lower.contains("create ") || lower.contains("schedule ") || lower.contains("put ")) {
+            return null
+        }
         val mentionsCalendar = lower.contains("calendar") ||
             lower.contains("events") ||
             lower.contains("schedule") ||

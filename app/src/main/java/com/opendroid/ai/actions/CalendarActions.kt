@@ -60,8 +60,75 @@ class CalendarActions @Inject constructor(
         SaveSensitiveInfoAction(personalGrowthEngine)
     )
 
-    private companion object {
-        const val DEFAULT_EVENT_SECONDS = 60 * 60
+    data class WritableCalendar(
+        val id: Long,
+        val displayName: String,
+        val accountName: String,
+        val isPrimary: Boolean
+    )
+
+    companion object {
+        private const val DEFAULT_EVENT_SECONDS = 60 * 60
+        private const val PREFS_NAME = "capri_calendar_prefs"
+        private const val KEY_CALENDAR_ID = "preferred_calendar_id"
+        private const val KEY_CALENDAR_LABEL = "preferred_calendar_label"
+
+        fun getPreferredCalendarId(context: Context): Long? {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val id = prefs.getLong(KEY_CALENDAR_ID, -1L)
+            return if (id > 0L) id else null
+        }
+
+        fun getPreferredCalendarLabel(context: Context): String? =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_CALENDAR_LABEL, null)
+
+        fun setPreferredCalendar(context: Context, calendarId: Long?, label: String?) {
+            val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (calendarId == null || label.isNullOrBlank()) {
+                editor.remove(KEY_CALENDAR_ID).remove(KEY_CALENDAR_LABEL)
+            } else {
+                editor.putLong(KEY_CALENDAR_ID, calendarId).putString(KEY_CALENDAR_LABEL, label)
+            }
+            editor.apply()
+        }
+
+        fun listWritableCalendars(context: Context): List<WritableCalendar> {
+            val hasRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasRead) return emptyList()
+            val result = mutableListOf<WritableCalendar>()
+            val projection = arrayOf(
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                CalendarContract.Calendars.ACCOUNT_NAME,
+                CalendarContract.Calendars.IS_PRIMARY
+            )
+            val selection = "${CalendarContract.Calendars.VISIBLE} = 1 AND ${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR}"
+            try {
+                context.contentResolver.query(
+                    CalendarContract.Calendars.CONTENT_URI,
+                    projection,
+                    selection,
+                    null,
+                    "${CalendarContract.Calendars.IS_PRIMARY} DESC, ${CalendarContract.Calendars._ID} ASC"
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        result.add(
+                            WritableCalendar(
+                                id = cursor.getLong(0),
+                                displayName = cursor.getString(1) ?: "Calendar",
+                                accountName = cursor.getString(2) ?: "",
+                                isPrimary = cursor.getInt(3) == 1
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("CalendarActions", "Failed to list calendars: ${e.message}")
+            }
+            return result
+        }
 
         /**
          * Reads [text] as a start time. [dateOnly] is retried alone so a date param that
@@ -204,7 +271,7 @@ class CalendarActions @Inject constructor(
             val hasWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
                 PackageManager.PERMISSION_GRANTED
             if (hasWrite && moment != null) {
-                val insertedTitle = insertEventDirectly(
+                val inserted = insertEventDirectly(
                     context = context,
                     title = title,
                     description = params["description"] ?: "Created by CAPRI",
@@ -212,8 +279,9 @@ class CalendarActions @Inject constructor(
                     moment = moment,
                     durationSeconds = durationSeconds ?: DEFAULT_EVENT_SECONDS
                 )
-                if (insertedTitle != null) {
-                    return ActionResult(true, "Added '$insertedTitle' to your calendar.", null)
+                if (inserted != null) {
+                    val (insertedTitle, calendarLabel) = inserted
+                    return ActionResult(true, "Added '$insertedTitle' to $calendarLabel.", null)
                 }
             }
 
@@ -227,9 +295,9 @@ class CalendarActions @Inject constructor(
             location: String?,
             moment: EventMoment,
             durationSeconds: Int
-        ): String? {
+        ): Pair<String, String>? {
             return try {
-                val calId = queryPrimaryCalendarId(context) ?: return null
+                val (calId, calLabel) = resolveTargetCalendar(context) ?: return null
                 val begin = if (moment.hasTime) moment.begin else moment.begin.toLocalDate().atStartOfDay(ZoneOffset.UTC)
                 val end = if (moment.hasTime) begin.plusSeconds(durationSeconds.toLong()) else begin.plusDays(1)
                 val values = ContentValues().apply {
@@ -243,29 +311,20 @@ class CalendarActions @Inject constructor(
                     if (location != null) put(CalendarContract.Events.EVENT_LOCATION, location)
                 }
                 val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-                if (uri != null) title else null
+                if (uri != null) title to calLabel else null
             } catch (e: Exception) {
                 Log.w("CalendarActions", "Direct calendar insert failed, falling back to editor: ${e.message}")
                 null
             }
         }
 
-        private fun queryPrimaryCalendarId(context: Context): Long? {
-            val projection = arrayOf(
-                CalendarContract.Calendars._ID,
-                CalendarContract.Calendars.IS_PRIMARY
-            )
-            val selection = "${CalendarContract.Calendars.VISIBLE} = 1 AND ${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR}"
-            context.contentResolver.query(
-                CalendarContract.Calendars.CONTENT_URI,
-                projection,
-                selection,
-                null,
-                "${CalendarContract.Calendars.IS_PRIMARY} DESC"
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) return cursor.getLong(0)
-            }
-            return null
+        private fun resolveTargetCalendar(context: Context): Pair<Long, String>? {
+            val calendars = listWritableCalendars(context)
+            if (calendars.isEmpty()) return null
+            val preferredId = getPreferredCalendarId(context)
+            val chosen = calendars.firstOrNull { it.id == preferredId } ?: calendars.first()
+            val label = chosen.accountName.ifBlank { chosen.displayName }
+            return chosen.id to label
         }
     }
 

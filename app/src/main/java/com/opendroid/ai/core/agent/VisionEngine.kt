@@ -115,7 +115,8 @@ class VisionEngine @Inject constructor(
             3. Answer the user's specific question
             4. Any important information on screen
             
-            Be concise and helpful.
+            CRITICAL: Preserve ALL exact dates, times, deadlines, event names, amounts, and numbers VERBATIM. Never paraphrase or omit specific dates/times.
+            Be concise and accurate.
         """.trimIndent()
 
         return try {
@@ -128,10 +129,10 @@ class VisionEngine @Inject constructor(
             )
             val response = provider.complete(
                 LLMRequest(
-                    systemPrompt = "You are a vision AI that analyzes Android screenshots. Be concise and accurate.",
+                    systemPrompt = "You are a vision AI that analyzes Android screenshots. Preserve exact dates, times, names, and numbers verbatim.",
                     messages = listOf(imageMessage),
-                    temperature = 0.3f,
-                    maxTokens = 500,
+                    temperature = 0.2f,
+                    maxTokens = 700,
                     responseFormat = ResponseFormat.TEXT
                 )
             )
@@ -156,7 +157,8 @@ class VisionEngine @Inject constructor(
             User question: $userQuestion
             
             Based on the visible text, describe what's on screen and answer the user's question.
-            Be concise and helpful.
+            CRITICAL: Preserve ALL exact dates, times, deadlines, event names, amounts, and numbers VERBATIM. Never paraphrase or omit specific dates/times.
+            Be concise and accurate.
         """.trimIndent()
 
         return try {
@@ -168,10 +170,10 @@ class VisionEngine @Inject constructor(
             )
             val response = provider.complete(
                 LLMRequest(
-                    systemPrompt = "You are an AI that analyzes Android screen content from extracted text. Be concise and accurate.",
+                    systemPrompt = "You are an AI that analyzes Android screen content from extracted text. Preserve exact dates, times, names, and numbers verbatim.",
                     messages = listOf(message),
-                    temperature = 0.3f,
-                    maxTokens = 500,
+                    temperature = 0.2f,
+                    maxTokens = 700,
                     responseFormat = ResponseFormat.TEXT
                 )
             )
