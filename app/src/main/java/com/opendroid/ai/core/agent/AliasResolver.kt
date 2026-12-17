@@ -725,18 +725,33 @@ object AliasResolver {
         return when {
             lower.contains("next song") || lower.contains("next track") ||
                 lower.contains("skip song") || lower.contains("skip track") ||
+                lower.contains("skip the song") || lower.contains("skip this song") ||
                 lower.contains("skip to the next") || lower.contains("skip to next") ->
                 ActionHint("NEXT_TRACK", emptyMap())
             lower.contains("previous song") || lower.contains("previous track") ||
                 lower.contains("prev song") || lower.contains("prev track") ||
                 lower.contains("last song") || lower.contains("go back a song") ->
                 ActionHint("PREV_TRACK", emptyMap())
-            lower.contains("pause music") || lower.contains("pause the music") ||
-                lower.contains("pause song") || lower.contains("pause spotify") ||
-                lower == "pause" ->
+            lower.contains("play/pause") || lower.contains("play pause") ->
                 ActionHint("PAUSE_MUSIC", emptyMap())
-            lower.contains("resume music") || lower.contains("resume song") ||
-                lower.contains("unpause music") || lower == "resume" ->
+            lower.contains("pause") && (
+                lower.contains("music") || lower.contains("song") ||
+                    lower.contains("track") || lower.contains("spotify") ||
+                    lower == "pause" || lower == "pause it"
+                ) ->
+                ActionHint("PAUSE_MUSIC", emptyMap())
+            lower.contains("stop music") || lower.contains("stop the music") ||
+                lower.contains("stop the song") || lower.contains("stop song") ->
+                ActionHint("PAUSE_MUSIC", emptyMap())
+            (lower.contains("resume") || lower.contains("unpause")) && (
+                lower.contains("music") || lower.contains("song") ||
+                    lower.contains("track") || lower.contains("spotify") ||
+                    lower == "resume" || lower == "unpause"
+                ) ->
+                ActionHint("RESUME_MUSIC", emptyMap())
+            lower == "play music" || lower == "play the music" ||
+                lower == "play song" || lower == "play the song" ||
+                lower == "can you play the song" || lower == "can you resume the song" ->
                 ActionHint("RESUME_MUSIC", emptyMap())
             else -> null
         }

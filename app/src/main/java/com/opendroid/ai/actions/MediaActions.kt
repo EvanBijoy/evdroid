@@ -91,11 +91,20 @@ class MediaActions @Inject constructor(
                 if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
                     ActionResult(true, if (query.isNotEmpty()) "Playing '$query' for you!" else "Music is playing!", null)
                 } else {
-                    // Fallback: if Spotify/YTM opened a search results page, tap the first Play/track node via Accessibility
+                    // Fallback: if Spotify/YTM opened a search results page, tap the first Play/track row below the search bar
                     val service = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
                     if (service != null && query.isNotBlank()) {
-                        kotlinx.coroutines.delay(1200L)
-                        val tapped = service.clickContentDesc("Play") || service.clickContentDesc(query)
+                        kotlinx.coroutines.delay(1500L)
+                        val nodes = service.dumpInteractiveNodes(maxNodes = 60)
+                        val resultMatch = nodes.firstOrNull { node ->
+                            !node.editable &&
+                                node.centerY in 360..2150 &&
+                                (node.contentDesc.equals("Play", ignoreCase = true) ||
+                                    node.contentDesc.startsWith("Play ", ignoreCase = true) ||
+                                    node.text.contains(query, ignoreCase = true) ||
+                                    node.contentDesc.contains(query, ignoreCase = true))
+                        }
+                        val tapped = resultMatch?.let { service.clickNode(it.index) } ?: false
                         if (tapped && playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
                             return ActionResult(true, "Playing '$query'!", null)
                         }

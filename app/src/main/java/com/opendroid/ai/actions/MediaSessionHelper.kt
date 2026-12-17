@@ -117,7 +117,13 @@ object MediaSessionHelper {
     fun skipPrevious(context: Context): Boolean {
         val controller = pickPrimaryController(context) ?: return false
         return try {
+            val posMs = controller.playbackState?.position ?: 0L
             controller.transportControls.skipToPrevious()
+            // Spotify/media apps restart the current song when >3s in; send a second skipToPrevious to jump back a track.
+            if (posMs > 3_000L) {
+                Thread.sleep(180L)
+                controller.transportControls.skipToPrevious()
+            }
             true
         } catch (_: Exception) {
             false
