@@ -78,6 +78,11 @@ import com.opendroid.ai.ui.theme.AppTheme
 import com.opendroid.ai.ui.theme.MonoTelemetryStyle
 import com.opendroid.ai.ui.theme.OpenDroidTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -104,6 +109,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var ttsEngine: TextToSpeechEngine? = null
     private var sfx: CapriSoundEffects? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pendingCloseRunnable: Runnable? = null
     private var hudVisible by mutableStateOf(false)
     private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
@@ -184,6 +190,13 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             cancelPendingAutoListen()
             shouldAutoListenAfterSpeech = false
             tts.stop()
+        }
+        serviceScope.launch {
+            agentLoop.agentState.collect { state ->
+                if (state is AgentState.ExecutingPlan) {
+                    executedActionThisTurn = true
+                }
+            }
         }
     }
 
@@ -277,6 +290,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     override fun onDestroy() {
         cancelPendingAutoListen()
+        serviceScope.cancel()
         pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingCloseRunnable = null
         removeOverlay()
@@ -333,11 +347,6 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 }
 
                 val isExecuting = agentState is AgentState.ExecutingPlan
-                LaunchedEffect(agentState) {
-                    if (agentState is AgentState.ExecutingPlan) {
-                        executedActionThisTurn = true
-                    }
-                }
                 val isEdgeAlert = !isExecuting && eventStyle != CapriEventStyle.NONE
                 LaunchedEffect(isExecuting, eventStyle) {
                     val view = overlayView ?: return@LaunchedEffect

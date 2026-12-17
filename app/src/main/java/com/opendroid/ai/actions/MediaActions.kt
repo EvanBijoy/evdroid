@@ -95,18 +95,32 @@ class MediaActions @Inject constructor(
                 if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query, baselineTitle, baselineState, 2_000L)) {
                     ActionResult(true, if (query.isNotEmpty()) "Playing '$query' for you!" else "Music is playing!", null)
                 } else {
-                    // Use the Observe → Act Accessibility UI loop on Spotify/YTM search results to tap the real track/Play button
-                    if (query.isNotBlank() && com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance() != null) {
-                        kotlinx.coroutines.delay(1400L)
-                        reactiveUiLoop.get().execute(
-                            goal = "Tap the Play button or top song result for '$query' in $normalizedApp so playback starts, then DONE",
-                            context = context,
-                            onStepProgress = {},
-                            maxSteps = 4,
-                            skipInitialLaunch = true,
-                            stopWhen = { MediaSessionHelper.isAppPlaying(context, normalizedApp, baselineTitle, baselineState) }
-                        )
-                        if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query, baselineTitle, baselineState, 2_500L)) {
+                    // Deterministic Accessibility tap on Spotify/YTM search results (avoids top search bar & bottom miniplayer)
+                    val service = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                    if (service != null && query.isNotBlank()) {
+                        val filterLabels = setOf("songs", "artists", "albums", "playlists", "podcasts", "profiles", "genres", "top", "all")
+                        var clicked = false
+                        val deadline = System.currentTimeMillis() + 4_000L
+                        while (System.currentTimeMillis() < deadline && !clicked) {
+                            val nodes = service.dumpInteractiveNodes(maxNodes = 60)
+                            val candidate = nodes.firstOrNull { node ->
+                                !node.editable &&
+                                    node.centerY in 480..1900 &&
+                                    node.text.lowercase().trim() !in filterLabels &&
+                                    (node.text.contains(query, ignoreCase = true) ||
+                                        node.contentDesc.contains(query, ignoreCase = true))
+                            } ?: nodes.firstOrNull { node ->
+                                !node.editable &&
+                                    node.centerY in 520..1200 &&
+                                    node.contentDesc.equals("Play", ignoreCase = true)
+                            }
+                            if (candidate != null) {
+                                clicked = service.clickNode(candidate.index)
+                                break
+                            }
+                            kotlinx.coroutines.delay(450L)
+                        }
+                        if (clicked && playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query, baselineTitle, baselineState, 3_000L)) {
                             return ActionResult(true, "Playing '$query'!", null)
                         }
                     }
@@ -244,18 +258,39 @@ class MediaActions @Inject constructor(
                 }
                 if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                    if (query.isNotBlank() && com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance() != null) {
-                        kotlinx.coroutines.delay(1600L)
-                        reactiveUiLoop.get().execute(
-                            goal = "Tap the first video result for '$query' on YouTube so it starts playing, then DONE",
-                            context = context,
-                            onStepProgress = {},
-                            maxSteps = 4,
-                            skipInitialLaunch = true,
-                            stopWhen = { MediaSessionHelper.isAppPlaying(context, "youtube", baselineTitle, baselineState) }
-                        )
+                    val service = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                    if (service != null && query.isNotBlank()) {
+                        val cleanTerms = query.lowercase()
+                            .replace(Regex("""\b(any|a|the|video|videos|by|on|youtube|from|play)\b"""), " ")
+                            .trim()
+                            .split(Regex("\\s+"))
+                            .filter { it.length >= 2 }
+                        var clicked = false
+                        val deadline = System.currentTimeMillis() + 4_500L
+                        while (System.currentTimeMillis() < deadline && !clicked) {
+                            val nodes = service.dumpInteractiveNodes(maxNodes = 60)
+                            val videoCard = nodes.firstOrNull { node ->
+                                !node.editable &&
+                                    node.centerY in 380..1950 &&
+                                    !node.contentDesc.contains("Shorts", ignoreCase = true) &&
+                                    !node.text.equals("Filters", ignoreCase = true) &&
+                                    (node.contentDesc.contains("minute", ignoreCase = true) ||
+                                        node.contentDesc.contains("second", ignoreCase = true) ||
+                                        node.contentDesc.contains("hour", ignoreCase = true) ||
+                                        node.contentDesc.contains("view", ignoreCase = true) ||
+                                        (cleanTerms.isNotEmpty() && cleanTerms.all {
+                                            node.text.contains(it, ignoreCase = true) ||
+                                                node.contentDesc.contains(it, ignoreCase = true)
+                                        }))
+                            }
+                            if (videoCard != null) {
+                                clicked = service.clickNode(videoCard.index)
+                                break
+                            }
+                            kotlinx.coroutines.delay(500L)
+                        }
                     }
-                    if (playbackVerifier.awaitVerifiedPlayback(context, "youtube", query, baselineTitle, baselineState, 3_000L)) {
+                    if (playbackVerifier.awaitVerifiedPlayback(context, "youtube", query, baselineTitle, baselineState, 3_500L)) {
                         ActionResult(true, if (query.isNotEmpty()) "Playing '$query' on YouTube!" else "YouTube is playing!", null)
                     } else {
                         ActionResult(false, null, "YouTube opened, but playback could not be verified.")

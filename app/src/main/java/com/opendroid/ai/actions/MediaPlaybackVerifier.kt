@@ -59,9 +59,9 @@ class AndroidMediaPlaybackVerifier @Inject constructor() : MediaPlaybackVerifier
                     if (!isTargetApp(controller.packageName, app)) return@any false
                     if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) return@any false
                     val currentTitle = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    val titleChanged = !currentTitle.isNullOrBlank() && currentTitle != baselineTitle
                     matchesQuery(controller.metadata, query) ||
-                        (!currentTitle.isNullOrBlank() && currentTitle != baselineTitle) ||
-                        (baselineState != PlaybackState.STATE_PLAYING && controller.metadata != null)
+                        (titleChanged && (baselineTitle != null || baselineState != PlaybackState.STATE_PLAYING))
                 }) {
                 return true
             }
