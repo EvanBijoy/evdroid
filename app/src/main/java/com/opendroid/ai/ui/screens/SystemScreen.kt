@@ -1,11 +1,16 @@
 package com.opendroid.ai.ui.screens
 
 import android.content.ComponentName
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,6 +77,18 @@ fun SystemScreen(
     var batteryOk by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var usageAccessOk by remember { mutableStateOf(com.opendroid.ai.core.agent.UsageStatsHelper.hasUsageAccess(context)) }
+    var calendarOk by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val calendarLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        calendarOk = grants[Manifest.permission.READ_CALENDAR] == true &&
+            grants[Manifest.permission.WRITE_CALENDAR] == true
+    }
 
     // Persisted lightweight preferences in SharedPreferences for routing overrides & UPI guardrail
     val prefs = remember { context.getSharedPreferences("opendroid_system_prefs", Context.MODE_PRIVATE) }
@@ -113,6 +130,8 @@ fun SystemScreen(
                 batteryOk = isIgnoringBatteryOptimizations(context)
                 overlayOk = Settings.canDrawOverlays(context)
                 usageAccessOk = com.opendroid.ai.core.agent.UsageStatsHelper.hasUsageAccess(context)
+                calendarOk = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -205,6 +224,21 @@ fun SystemScreen(
                             tone = if (usageAccessOk) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
                             onClick = {
                                 context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            }
+                        )
+                        HairlineDivider()
+                        StatusRow(
+                            title = "Google Calendar Access",
+                            subtitle = "Read schedule & add events silently",
+                            badgeText = if (calendarOk) "Granted" else "Grant",
+                            tone = if (calendarOk) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                            onClick = {
+                                calendarLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CALENDAR,
+                                        Manifest.permission.WRITE_CALENDAR
+                                    )
+                                )
                             }
                         )
                     }

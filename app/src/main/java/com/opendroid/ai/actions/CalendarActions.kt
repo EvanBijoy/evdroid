@@ -4,13 +4,17 @@ import com.opendroid.ai.core.util.DurationParser
 import com.opendroid.ai.core.util.EventTimeParser
 import com.opendroid.ai.core.util.EventTimeParser.EventMoment
 
+import android.Manifest
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.opendroid.ai.actions.base.Action
 import com.opendroid.ai.actions.base.ActionResult
 import com.opendroid.ai.core.agent.VisionEngine
@@ -149,7 +153,73 @@ class CalendarActions @Inject constructor(
                 durationText?.takeIf { durationSeconds == null && moment?.hasTime == true }
                     ?.let { "I couldn't read the duration '$it', so I used one hour." }
             )
-            return openCalendarEditor(context, intent, "I opened the calendar with '$title'; please review it and save to add the event.", notes)
+
+            // Silent background insert when WRITE_CALENDAR is granted and time is parsed
+            val hasWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasWrite && moment != null) {
+                val insertedTitle = insertEventDirectly(
+                    context = context,
+                    title = title,
+                    description = params["description"] ?: "Created by CAPRI",
+                    location = params["location"]?.takeIf { it.isNotBlank() },
+                    moment = moment,
+                    durationSeconds = durationSeconds ?: DEFAULT_EVENT_SECONDS
+                )
+                if (insertedTitle != null) {
+                    return ActionResult(true, "Added '$insertedTitle' to your calendar.", null)
+                }
+            }
+
+            return openCalendarEditor(context, intent, "Opened calendar draft for '$title'. Confirm to save it.", notes)
+        }
+
+        private fun insertEventDirectly(
+            context: Context,
+            title: String,
+            description: String,
+            location: String?,
+            moment: EventMoment,
+            durationSeconds: Int
+        ): String? {
+            return try {
+                val calId = queryPrimaryCalendarId(context) ?: return null
+                val begin = if (moment.hasTime) moment.begin else moment.begin.toLocalDate().atStartOfDay(ZoneOffset.UTC)
+                val end = if (moment.hasTime) begin.plusSeconds(durationSeconds.toLong()) else begin.plusDays(1)
+                val values = ContentValues().apply {
+                    put(CalendarContract.Events.CALENDAR_ID, calId)
+                    put(CalendarContract.Events.TITLE, title)
+                    put(CalendarContract.Events.DESCRIPTION, description)
+                    put(CalendarContract.Events.DTSTART, begin.toInstant().toEpochMilli())
+                    put(CalendarContract.Events.DTEND, end.toInstant().toEpochMilli())
+                    put(CalendarContract.Events.ALL_DAY, if (moment.hasTime) 0 else 1)
+                    put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                    if (location != null) put(CalendarContract.Events.EVENT_LOCATION, location)
+                }
+                val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+                if (uri != null) title else null
+            } catch (e: Exception) {
+                Log.w("CalendarActions", "Direct calendar insert failed, falling back to editor: ${e.message}")
+                null
+            }
+        }
+
+        private fun queryPrimaryCalendarId(context: Context): Long? {
+            val projection = arrayOf(
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.IS_PRIMARY
+            )
+            val selection = "${CalendarContract.Calendars.VISIBLE} = 1 AND ${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR}"
+            context.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI,
+                projection,
+                selection,
+                null,
+                "${CalendarContract.Calendars.IS_PRIMARY} DESC"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) return cursor.getLong(0)
+            }
+            return null
         }
     }
 
