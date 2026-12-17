@@ -752,6 +752,12 @@ class AgentLoop @Inject constructor(
                     return
                 }
 
+                // 0b. Calendar schedule query shortcut (today / week / month)
+                AliasResolver.resolveCalendarQuery(query)?.let { calHint ->
+                    executeAliasDirect(calHint, query, context, sessionId)
+                    return
+                }
+
                 // 0. Check if this is a complex, multi-step query
                 //    If so, skip ALL shortcuts and let the LLM planner handle it properly
                 val complexity = intentClassifier.classifyComplexity(query)

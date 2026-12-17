@@ -678,6 +678,32 @@ object AliasResolver {
             lower.contains("what is on my screen")
     }
 
+    fun resolveCalendarQuery(input: String): ActionHint? {
+        val lower = input.lowercase().trim()
+        val mentionsCalendar = lower.contains("calendar") ||
+            lower.contains("events") ||
+            lower.contains("schedule") ||
+            lower.contains("meetings") ||
+            lower.contains("appointments")
+        val isQuestion = lower.contains("any ") ||
+            lower.contains("what") ||
+            lower.contains("show") ||
+            lower.contains("list") ||
+            lower.contains("check") ||
+            lower.contains("do i have") ||
+            lower.contains("my ")
+        if (!mentionsCalendar || !isQuestion) return null
+        // Don't hijack event creation requests
+        if (lower.contains("add ") || lower.contains("create ") || lower.contains("schedule a ") || lower.contains("book ")) {
+            return null
+        }
+        return when {
+            lower.contains("month") -> ActionHint("LIST_CALENDAR_MONTH", emptyMap())
+            lower.contains("week") -> ActionHint("LIST_CALENDAR_WEEK", emptyMap())
+            else -> ActionHint("LIST_CALENDAR_TODAY", emptyMap())
+        }
+    }
+
     fun extractRecallQuery(input: String): String {
         val lower = input.lowercase().trim()
         for (prefix in recallPrefixes.sortedByDescending { it.length }) {

@@ -525,6 +525,13 @@ object ActionSchema {
             category = ActionCategory.PRODUCTIVITY
         ),
         ActionDefinition(
+            name = "LIST_CALENDAR_MONTH",
+            description = "Lists this month's calendar events",
+            params = emptyList(),
+            examples = listOf("events this month", "monthly calendar"),
+            category = ActionCategory.PRODUCTIVITY
+        ),
+        ActionDefinition(
             name = "CREATE_TASK",
             description = "Creates a task/to-do item",
             params = listOf(

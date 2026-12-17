@@ -49,6 +49,7 @@ class CalendarActions @Inject constructor(
         AddNoteAction(memoryRepository),
         ListCalendarTodayAction(),
         ListCalendarWeekAction(),
+        ListCalendarMonthAction(),
         SetReminderAction(),
         CreateTaskAction(),
         ReadNotesAction(memoryRepository),
@@ -116,6 +117,51 @@ class CalendarActions @Inject constructor(
         } catch (e: Exception) {
             Log.e("CalendarActions", "Calendar editor failed: ${e.localizedMessage}")
             ActionResult(false, null, "Couldn't open the calendar. Is a calendar app installed?")
+        }
+
+        fun queryCalendarRange(
+            context: Context,
+            startMs: Long,
+            endMs: Long,
+            label: String,
+            includeDate: Boolean
+        ): ActionResult {
+            val hasRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasRead) {
+                return ActionResult(false, null, "Calendar permission isn't granted yet. Enable Google Calendar Access in RIG.")
+            }
+            return try {
+                val projection = arrayOf(
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.ALL_DAY
+                )
+                val events = mutableListOf<String>()
+                val dateFmt = java.text.SimpleDateFormat(
+                    if (includeDate) "MMM d, h:mm a" else "h:mm a",
+                    Locale.getDefault()
+                )
+                val dayFmt = java.text.SimpleDateFormat("MMM d", Locale.getDefault())
+                CalendarContract.Instances.query(context.contentResolver, projection, startMs, endMs)?.use { cursor ->
+                    while (cursor.moveToNext() && events.size < 8) {
+                        val title = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: "Untitled event"
+                        val beginMs = cursor.getLong(1)
+                        val allDay = cursor.getInt(2) == 1
+                        val whenStr = if (allDay) "${dayFmt.format(java.util.Date(beginMs))} (all day)" else dateFmt.format(java.util.Date(beginMs))
+                        events.add("$title on $whenStr")
+                    }
+                }
+                if (events.isEmpty()) {
+                    ActionResult(true, "Nothing on your calendar for $label.", null)
+                } else {
+                    val countWord = if (events.size == 1) "1 event" else "${events.size} events"
+                    ActionResult(true, "You have $countWord $label: ${events.joinToString("; ")}.", null)
+                }
+            } catch (e: Exception) {
+                Log.e("CalendarQuery", "Query failed: ${e.localizedMessage}")
+                ActionResult(false, null, "Couldn't read your calendar right now.")
+            }
         }
     }
 
@@ -396,40 +442,40 @@ class CalendarActions @Inject constructor(
     private class ListCalendarTodayAction : Action {
         override val name: String = "LIST_CALENDAR_TODAY"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            return try {
-                val builder = CalendarContract.CONTENT_URI.buildUpon()
-                builder.appendPath("time")
-                ContentUris.appendId(builder, Calendar.getInstance().timeInMillis)
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    data = builder.build()
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                ActionResult(true, "Here's your calendar for today.", null)
-            } catch (e: Exception) {
-                Log.e("ListCalendarToday", "Calendar failed: ${e.localizedMessage}")
-                ActionResult(false, null, "Couldn't open your calendar.")
-            }
+            val now = Calendar.getInstance()
+            val start = (now.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+            }.timeInMillis
+            val end = (now.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59)
+            }.timeInMillis
+            return queryCalendarRange(context, start, end, "today", includeDate = false)
         }
     }
 
     private class ListCalendarWeekAction : Action {
         override val name: String = "LIST_CALENDAR_WEEK"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            return try {
-                val builder = CalendarContract.CONTENT_URI.buildUpon()
-                builder.appendPath("time")
-                ContentUris.appendId(builder, Calendar.getInstance().timeInMillis)
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    data = builder.build()
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                ActionResult(true, "Here's your week at a glance.", null)
-            } catch (e: Exception) {
-                Log.e("ListCalendarWeek", "Calendar failed: ${e.localizedMessage}")
-                ActionResult(false, null, "Couldn't open your calendar.")
-            }
+            val now = Calendar.getInstance()
+            val start = now.timeInMillis
+            val end = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 7) }.timeInMillis
+            return queryCalendarRange(context, start, end, "this week", includeDate = true)
+        }
+    }
+
+    private class ListCalendarMonthAction : Action {
+        override val name: String = "LIST_CALENDAR_MONTH"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val now = Calendar.getInstance()
+            val start = (now.clone() as Calendar).apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+            }.timeInMillis
+            val end = (now.clone() as Calendar).apply {
+                set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+                set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59)
+            }.timeInMillis
+            return queryCalendarRange(context, start, end, "this month", includeDate = true)
         }
     }
 
