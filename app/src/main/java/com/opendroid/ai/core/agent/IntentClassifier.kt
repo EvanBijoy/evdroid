@@ -22,7 +22,7 @@ class IntentClassifier @Inject constructor(
         val actionKeywords = listOf(
             "open", "launch", "start", "turn", "toggle", "enable", "disable", "set", "lock", "restart",
             "take", "record", "send", "make", "play", "pause", "resume", "next", "prev", "order", "search",
-            "pay", "check", "split", "run", "create", "schedule", "list", "read", "write", "delete", "click",
+            "pay", "check", "split", "run", "add", "create", "schedule", "list", "read", "write", "delete", "click",
             "type", "scroll", "get", "show", "whatsapp", "call", "sms", "email", "alarm", "timer", "reminder",
             "note", "notes", "calendar", "weather", "news", "flashlight", "flash", "wifi", "bluetooth",
             "brightness", "volume", "screenshot", "dnd", "mute", "unmute", "remember", "save", "extract",
@@ -40,6 +40,7 @@ class IntentClassifier @Inject constructor(
             "navigate", "directions", "take me to",
             "play", "music", "youtube",
             "set alarm", "set timer", "set reminder",
+            "calendar", "add to calendar", "add to my calendar", "into my calendar", "create event", "also add",
             "screenshot", "flashlight", "torch", "flash",
             "wifi", "bluetooth", "brightness", "volume", "dnd", "hotspot",
             "news", "translate", "convert", "calculate",
@@ -173,7 +174,7 @@ class IntentClassifier @Inject constructor(
         val actionTriggers = listOf(
             "open", "launch", "start", "turn", "toggle", "enable", "disable", "set", "lock", "restart",
             "take", "record", "send", "make", "play", "pause", "resume", "next", "prev", "order", "search",
-            "pay", "check", "split", "run", "create", "schedule", "list", "read", "write", "delete", "click",
+            "pay", "check", "split", "run", "add", "create", "schedule", "list", "read", "write", "delete", "click",
             "type", "scroll", "get", "show", "whatsapp", "call", "sms", "email", "alarm", "timer", "reminder",
             "note", "notes", "calendar", "weather", "news", "flashlight", "flash", "wifi", "bluetooth",
             "brightness", "volume", "screenshot", "dnd", "mute", "unmute"

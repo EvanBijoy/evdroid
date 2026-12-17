@@ -947,6 +947,7 @@ class AgentLoop @Inject constructor(
 
                 You can control this Android device: open apps, toggle settings, navigate UIs, set alarms, and recall memories.
                 Plan auto-approval mode is currently: $autoModeLabel.
+                TRUTHFULNESS: In this chat-only reply mode you CANNOT execute device or calendar actions. NEVER claim you added, created, opened, sent, or changed anything unless an earlier message in this chat explicitly confirms that exact item.
 
                 Context about the user and device state:
                 $relevantContext
@@ -1069,7 +1070,20 @@ class AgentLoop @Inject constructor(
     private suspend fun generatePlan(userMsg: ChatMessage, context: Context, sessionId: String) {
         try {
             val provider = llmProviderFactory.getActiveProvider()
-            val relevantContext = memoryManager.getRelevantContext(userMsg.text)
+            val memoryContext = memoryManager.getRelevantContext(userMsg.text)
+            val recentTurns = conversationRepository.getLastMessages(sessionId, 5)
+                .filter { it.id != userMsg.id && it.text.isNotBlank() }
+                .takeLast(4)
+                .joinToString("\n") { "${it.sender.name}: ${it.text.take(600)}" }
+            val relevantContext = buildString {
+                if (recentTurns.isNotBlank()) {
+                    appendLine("Recent conversation (use exact dates/times/titles from here if referenced):")
+                    appendLine(recentTurns)
+                }
+                if (memoryContext.isNotBlank()) {
+                    append(memoryContext)
+                }
+            }.trim()
             val isOnDevice = ProviderCatalog.isOnDevice(provider.name)
 
             val config = settingsRepository.llmConfig.first()

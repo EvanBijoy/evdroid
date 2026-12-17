@@ -18,7 +18,7 @@ internal fun buildPlanningRequest(
 ): LLMRequest {
     val systemPrompt = if (isOnDevice) {
         val base = PlanningPrompts.buildOnDevicePlanningPrompt()
-        if (relevantContext.isNotBlank()) "$base\n\nContext:\n${relevantContext.take(250)}" else base
+        if (relevantContext.isNotBlank()) "$base\n\nContext:\n${relevantContext.take(1200)}" else base
     } else {
         "${PlanningPrompts.PLANNING_SYSTEM_PROMPT}\n\nContext about user and device:\n$relevantContext"
     }
