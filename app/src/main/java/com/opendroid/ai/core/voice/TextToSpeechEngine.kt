@@ -42,6 +42,7 @@ class TextToSpeechEngine(
     private val generation = AtomicLong()
 
     var onCompletionListener: ((utteranceId: String) -> Unit)? = null
+    var onErrorListener: ((utteranceId: String) -> Unit)? = null
 
     init {
         val preferredEngine = selectPreferredEngine()
@@ -52,12 +53,17 @@ class TextToSpeechEngine(
             TextToSpeech(context, this)
         }
         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
+            override fun onStart(utteranceId: String?) {
+                Log.d(TAG, "TTS onStart: $utteranceId")
+            }
             override fun onDone(utteranceId: String?) {
+                Log.d(TAG, "TTS onDone: $utteranceId")
                 mainHandler.post { onCompletionListener?.invoke(utteranceId.orEmpty()) }
             }
+            @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                mainHandler.post { onCompletionListener?.invoke(utteranceId.orEmpty()) }
+                Log.w(TAG, "TTS onError: $utteranceId")
+                mainHandler.post { onErrorListener?.invoke(utteranceId.orEmpty()) }
             }
         })
     }
@@ -216,6 +222,10 @@ class TextToSpeechEngine(
                 .replace(Regex("""(\d+)\.(\d+)"""), "$1 point $2")
                 .replace("%", " percent")
                 .replace("&", " and ")
+                .replace("\r\n", ". ")
+                .replace("\n", ". ")
+                .replace("•", ", ")
+                .replace("\"", "")
                 .replace("—", ", ")
                 .replace("–", ", ")
                 .replace("...", ", ")

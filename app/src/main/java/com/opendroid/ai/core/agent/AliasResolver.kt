@@ -661,6 +661,23 @@ object AliasResolver {
         return recallPrefixes.any { lower.startsWith(it) }
     }
 
+    fun isScreenAnalyzeRequest(input: String): Boolean {
+        val lower = input.lowercase().trim()
+        if (lower.startsWith("open ") || lower.contains(" and open ")) return false
+        return lower.contains("scan screen") ||
+            lower.contains("scan my screen") ||
+            lower.contains("scan the screen") ||
+            lower.contains("read screen") ||
+            lower.contains("read my screen") ||
+            lower.contains("read the screen") ||
+            lower.contains("summarize screen") ||
+            lower.contains("summarize my screen") ||
+            lower.contains("summarize the screen") ||
+            (lower.contains("summarize") && (lower.contains("mail") || lower.contains("email") || lower.contains("page") || lower.contains("this"))) ||
+            lower.contains("what's on my screen") ||
+            lower.contains("what is on my screen")
+    }
+
     fun extractRecallQuery(input: String): String {
         val lower = input.lowercase().trim()
         for (prefix in recallPrefixes.sortedByDescending { it.length }) {

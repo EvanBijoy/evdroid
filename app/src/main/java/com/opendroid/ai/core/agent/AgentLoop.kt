@@ -742,6 +742,16 @@ class AgentLoop @Inject constructor(
                 _chatError.value = null
                 _agentState.value = AgentState.Thinking
 
+                // 0a. Screen scan/summarize shortcut (handles multi-clause phrasing like "scan screen and summarize the mail")
+                if (AliasResolver.isScreenAnalyzeRequest(query)) {
+                    val scanHint = AliasResolver.ActionHint(
+                        "ANALYZE_SCREENSHOT",
+                        mapOf("question" to query)
+                    )
+                    executeAliasDirect(scanHint, query, context, sessionId)
+                    return
+                }
+
                 // 0. Check if this is a complex, multi-step query
                 //    If so, skip ALL shortcuts and let the LLM planner handle it properly
                 val complexity = intentClassifier.classifyComplexity(query)

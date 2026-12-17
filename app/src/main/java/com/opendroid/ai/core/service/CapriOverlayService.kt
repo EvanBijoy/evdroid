@@ -110,6 +110,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var nudgeText by mutableStateOf<String?>(null)
     private var eventStyle by mutableStateOf(CapriEventStyle.NONE)
     private var alertTriggerKey by mutableIntStateOf(0)
+    private var lastInputWasVoice by mutableStateOf(false)
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
     private var autoListenCounter by mutableIntStateOf(0)
 
@@ -137,16 +138,22 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 agentLoop.setAgentState(AgentState.Idle)
             }
             if (!isBusy &&
+                lastInputWasVoice &&
                 overlayView != null &&
                 eventStyle == CapriEventStyle.NONE &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             ) {
                 mainHandler.postDelayed({
                     val stillIdle = agentLoop.agentState.value is AgentState.Idle
-                    if (stillIdle && overlayView != null && eventStyle == CapriEventStyle.NONE) {
+                    if (stillIdle && lastInputWasVoice && overlayView != null && eventStyle == CapriEventStyle.NONE) {
                         autoListenCounter++
                     }
                 }, 220L)
+            }
+        }
+        tts.onErrorListener = {
+            if (agentLoop.agentState.value is AgentState.Speaking) {
+                agentLoop.setAgentState(AgentState.Idle)
             }
         }
         agentLoop.onSpeakCallback = { text -> tts.speak(text) }
@@ -384,7 +391,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 36.dp)
+                                    .padding(start = 16.dp, end = 16.dp, top = 86.dp)
                             ) {
                                 CapriOverlayCard(
                                     mode = launchMode,
@@ -394,6 +401,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     initialStatusText = nudgeText,
                                     eventStyle = eventStyle,
                                     swirlTriggerKey = alertTriggerKey,
+                                    onVoiceTurnChanged = { lastInputWasVoice = it },
                                     onInterruptSpeech = {
                                         ttsEngine?.stop()
                                         agentLoop.onStopSpeakingCallback?.invoke()

@@ -251,6 +251,7 @@ internal fun CapriOverlayCard(
     initialStatusText: String? = null,
     eventStyle: CapriEventStyle = CapriEventStyle.NONE,
     swirlTriggerKey: Any = 0,
+    onVoiceTurnChanged: (Boolean) -> Unit = {},
     onInterruptSpeech: () -> Unit = {},
     onSend: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -272,11 +273,15 @@ internal fun CapriOverlayCard(
 
     fun startVoice() {
         onInterruptSpeech()
+        onVoiceTurnChanged(true)
         isVoiceListening = true
         speechEngine.startListening(
             onResult = { spoken ->
                 isVoiceListening = false
-                if (spoken.isNotBlank()) onSend(spoken)
+                if (spoken.isNotBlank()) {
+                    onVoiceTurnChanged(true)
+                    onSend(spoken)
+                }
             },
             onError = { err ->
                 isVoiceListening = false
@@ -426,9 +431,11 @@ internal fun CapriOverlayCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         HudChip("[SCAN SCREEN]") {
+                            onVoiceTurnChanged(false)
                             onSend("read my screen")
                         }
                         HudChip("[REMEMBER]") {
+                            onVoiceTurnChanged(false)
                             onSend("read screen and remember")
                         }
                         HudChip("[VOICE]") {
