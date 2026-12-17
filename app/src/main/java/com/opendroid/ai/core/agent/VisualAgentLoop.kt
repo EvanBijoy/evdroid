@@ -267,12 +267,18 @@ class VisualAgentLoop @Inject constructor(
         }
         val imagePayload = if (canUseVision) somImageBase64 else null
 
+        val screenH = OpenDroidAccessibilityService.getInstance()?.resources?.displayMetrics?.heightPixels?.coerceAtLeast(1) ?: 2400
         val marksText = if (markMap.isEmpty()) {
             "(no accessible marks; use CLICK_XY or SWIPE)"
         } else {
             markMap.entries.joinToString("\n") { (id, node) ->
-                val label = node.text.ifBlank { node.contentDesc }.take(45)
-                "[$id] ${if (node.editable) "INPUT" else "BTN"} \"$label\""
+                val rawLabel = when {
+                    node.text.isNotBlank() && node.contentDesc.isNotBlank() && !node.text.equals(node.contentDesc, ignoreCase = true) ->
+                        "${node.text} | ${node.contentDesc}"
+                    else -> node.text.ifBlank { node.contentDesc }
+                }.replace("\n", " ").take(90)
+                val normY = ((node.centerY * 1000) / screenH).coerceIn(0, 1000)
+                "[$id] ${if (node.editable) "INPUT" else "BTN"} y=$normY \"$rawLabel\""
             }
         }
         val historyText = if (history.isEmpty()) "(none)" else history.takeLast(6).joinToString("\n")

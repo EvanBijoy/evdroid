@@ -96,7 +96,12 @@ class MediaActions @Inject constructor(
                     ActionResult(true, if (query.isNotEmpty()) "Playing '$query' for you!" else "Music is playing!", null)
                 } else {
                     // Hand off to generalized VisualAgentLoop (Set-of-Mark) when search UI needs tapping
-                    if (query.isNotBlank() && com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance() != null) {
+                    val a11y = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                    if (a11y == null) {
+                        Log.w("PlayMusic", "AccessibilityService instance is null; cannot run VisualAgentLoop")
+                        return ActionResult(false, null, "Accessibility Service isn't active—re-enable CAPRI in Settings > Accessibility.")
+                    }
+                    if (query.isNotBlank()) {
                         kotlinx.coroutines.delay(1400L)
                         visualAgentLoop.get().execute(
                             goal = "Tap the song or Play button for '$query' in $normalizedApp so it starts playing, then DONE",
@@ -244,7 +249,12 @@ class MediaActions @Inject constructor(
                 }
                 if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                    if (query.isNotBlank() && com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance() != null) {
+                    val a11y = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                    if (a11y == null) {
+                        Log.w("PlayYoutube", "AccessibilityService instance is null; cannot run VisualAgentLoop")
+                        return ActionResult(false, null, "Accessibility Service isn't active—re-enable CAPRI in Settings > Accessibility.")
+                    }
+                    if (query.isNotBlank()) {
                         kotlinx.coroutines.delay(1500L)
                         visualAgentLoop.get().execute(
                             goal = "Tap a video result matching '$query' on YouTube so it starts playing, then DONE",
