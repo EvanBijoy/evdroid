@@ -528,30 +528,34 @@ class GenieXProvider @Inject constructor(
 
     private fun buildCompactOnDevicePlanningPrompt(userQuery: String, memoryContext: String): String {
         val coreActionNames = setOf(
-            "OPEN_APP", "ASK_USER", "ANALYZE_SCREENSHOT", "WEB_SEARCH",
-            "GET_SYSTEM_INFO", "CLICK_TEXT", "TYPE_TEXT", "PRESS_ENTER"
+            "OPEN_APP", "CLOSE_APP", "ASK_USER", "ANALYZE_SCREENSHOT",
+            "READ_AND_REMEMBER_SCREEN", "RECALL_MEMORY",
+            "CREATE_CALENDAR_EVENT", "LIST_CALENDAR_TODAY", "LIST_CALENDAR_WEEK", "LIST_CALENDAR_MONTH",
+            "SET_ALARM", "SET_TIMER", "SET_REMINDER",
+            "SEND_WHATSAPP", "SEND_SMS", "MAKE_CALL",
+            "PLAY_MUSIC", "PLAY_YOUTUBE", "WEB_SEARCH", "GET_SYSTEM_INFO",
+            "CLICK_TEXT", "TYPE_TEXT", "PRESS_ENTER"
         )
-        val queryTokens = userQuery.lowercase()
-            .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 2 }
-            .toSet()
+        val combined = "$userQuery ${memoryContext.take(400)}".lowercase()
+        val enabledCategories = buildSet {
+            if (Regex("""uber|ola|ride|cab|taxi|direction|map|route|traffic|flight|deliver|track|navigate""").containsMatchIn(combined)) add(ActionCategory.TRANSPORT)
+            if (Regex("""pay|upi|balance|bank|money|split|bill|rupee|inr""").containsMatchIn(combined)) add(ActionCategory.FINANCE)
+            if (Regex("""buy|order|food|grocery|amazon|flipkart|cart|swiggy|zomato""").containsMatchIn(combined)) add(ActionCategory.SHOPPING)
+            if (Regex("""light|thermostat|temp|lock|door|smart|lamp""").containsMatchIn(combined)) add(ActionCategory.SMART_HOME)
+            if (Regex("""macro|routine|briefing|morning""").containsMatchIn(combined)) add(ActionCategory.MACRO)
+            if (Regex("""file|folder|zip|unzip|directory|storage|download""").containsMatchIn(combined)) add(ActionCategory.ADVANCED)
+            if (Regex("""notif|reply|unread|alert""").containsMatchIn(combined)) add(ActionCategory.NOTIFICATION)
+            if (Regex("""weather|news|calc|math|translate|define|convert|currency|stock|summarize|fact""").containsMatchIn(combined)) add(ActionCategory.INFORMATION)
+            if (Regex("""call|text|sms|ping|message|whatsapp|telegram|email|mail|contact|number|video""").containsMatchIn(combined)) add(ActionCategory.COMMUNICATION)
+            if (Regex("""calendar|event|schedule|meeting|deadline|task|note|remind|alarm|timer|reschedule|update|delete|cancel""").containsMatchIn(combined)) add(ActionCategory.PRODUCTIVITY)
+            if (Regex("""play|song|music|spotify|youtube|video|photo|camera|pause|next|prev|seek|volume""").containsMatchIn(combined)) add(ActionCategory.MEDIA)
+            if (Regex("""wifi|bluetooth|flashlight|torch|brightness|volume|dnd|hotspot|data|setting|clipboard|browser|url|screen|battery""").containsMatchIn(combined)) add(ActionCategory.SYSTEM)
+        }
 
         val allEligible = ActionSchema.ALL_ACTIONS.filter { it.category != ActionCategory.SOCIAL }
-        val coreActions = allEligible.filter { it.name in coreActionNames }
-        val rankedExtras = allEligible
-            .filter { it.name !in coreActionNames }
-            .sortedByDescending { def ->
-                val haystack = buildString {
-                    append(def.name.lowercase().replace('_', ' ')).append(' ')
-                    append(def.category.name.lowercase()).append(' ')
-                    append(def.description.lowercase()).append(' ')
-                    def.examples.forEach { append(it.lowercase()).append(' ') }
-                }
-                queryTokens.count { token -> haystack.contains(token) }
-            }
-            .take(14)
-
-        val selectedActions = (coreActions + rankedExtras).distinctBy { it.name }
+        val selectedActions = allEligible.filter { def ->
+            def.name in coreActionNames || def.category in enabledCategories
+        }
         val compactActions = selectedActions.joinToString("\n") { def ->
             val params = def.params.joinToString(", ") { it.name }
             "${def.name}($params)"
@@ -573,7 +577,7 @@ class GenieXProvider @Inject constructor(
                 appendLine(memoryContext.take(1200))
             }
         }
-        Log.d(TAG, "Pruned planning actions: ${selectedActions.size}/${allEligible.size} (${prompt.length} chars)")
+        Log.d(TAG, "Category-expanded actions: ${selectedActions.size}/${allEligible.size} (${prompt.length} chars, cats=${enabledCategories.joinToString(",")})")
         return prompt
     }
 
