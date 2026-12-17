@@ -276,14 +276,6 @@ object ActionSchema {
             category = ActionCategory.SYSTEM
         ),
         ActionDefinition(
-            name = "FORCE_STOP_APP",
-            description = "Force-stops a misbehaving or background-draining app via Shizuku",
-            params = listOf(ParamDefinition("appName", ParamType.STRING, true, "App name or package name")),
-            examples = listOf("force stop Instagram", "kill Spotify"),
-            category = ActionCategory.SYSTEM,
-            neverAutoApprove = true
-        ),
-        ActionDefinition(
             name = "ANALYZE_SCREENSHOT",
             description = "Takes screenshot and analyzes screen content with AI vision",
             params = listOf(ParamDefinition("question", ParamType.STRING, false, "What to analyze", defaultValue = "What do you see on screen?")),

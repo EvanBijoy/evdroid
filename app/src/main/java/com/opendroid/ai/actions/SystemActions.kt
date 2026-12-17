@@ -231,8 +231,7 @@ internal class ToggleDndAction(
 @Singleton
 class SystemActions @Inject constructor(
     private val agentLoop: dagger.Lazy<AgentLoop>,
-    private val visionEngine: dagger.Lazy<com.opendroid.ai.core.agent.VisionEngine>,
-    private val privilegedCommandExecutor: dagger.Lazy<com.opendroid.ai.core.service.PrivilegedCommandExecutor>
+    private val visionEngine: dagger.Lazy<com.opendroid.ai.core.agent.VisionEngine>
 ) {
 
     fun getActions(): List<Action> = listOf(
@@ -275,8 +274,7 @@ class SystemActions @Inject constructor(
         EnablePrivateModeAction(),
         ClearBrowserDataAction(),
         OpenSettingsPageAction(),
-        ShowAlarmsAction(),
-        ForceStopAppAction(privilegedCommandExecutor)
+        ShowAlarmsAction()
     )
 
     private class ToggleFlashlightAction : Action {
@@ -1186,36 +1184,6 @@ class SystemActions @Inject constructor(
             } catch (e: Exception) {
                 Log.e("ShowAlarms", "Failed: ${e.message}")
                 ActionResult(false, null, "Couldn't open the clock app.")
-            }
-        }
-    }
-
-    private class ForceStopAppAction(
-        private val executor: dagger.Lazy<com.opendroid.ai.core.service.PrivilegedCommandExecutor>
-    ) : Action {
-        override val name: String = "FORCE_STOP_APP"
-        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val appQuery = params["appName"]?.trim() ?: params["packageName"]?.trim().orEmpty()
-            if (appQuery.isBlank()) {
-                return ActionResult(false, null, "Specify which app to force stop.")
-            }
-            val pm = context.packageManager
-            val pkg = if (appQuery.contains('.')) {
-                appQuery
-            } else {
-                pm.getInstalledApplications(0)
-                    .firstOrNull {
-                        pm.getApplicationLabel(it).toString().equals(appQuery, ignoreCase = true) ||
-                            pm.getApplicationLabel(it).toString().contains(appQuery, ignoreCase = true)
-                    }?.packageName
-            } ?: return ActionResult(false, null, "Couldn't find installed app '$appQuery'.")
-
-            val safePkg = pkg.replace(Regex("[^a-zA-Z0-9._]"), "")
-            val res = executor.get().execute("am force-stop $safePkg")
-            return if (res.exitCode == 0) {
-                ActionResult(true, "Force-stopped $appQuery.", null)
-            } else {
-                ActionResult(false, null, "Shizuku couldn't force-stop $appQuery: ${res.stderr.ifBlank { "check Shizuku permission" }}")
             }
         }
     }

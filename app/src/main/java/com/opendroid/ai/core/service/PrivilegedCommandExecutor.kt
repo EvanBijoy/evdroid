@@ -1,16 +1,13 @@
 package com.opendroid.ai.core.service
 
-import android.content.pm.PackageManager
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class CommandBackend {
-    SHIZUKU,
     ROOT,
     APP_SHELL,
     UNAVAILABLE
@@ -31,7 +28,6 @@ class PrivilegedCommandExecutor @Inject constructor() {
         require(command.length <= MAX_COMMAND_LENGTH) { "Command is too long" }
 
         when (val backend = selectBackend()) {
-            CommandBackend.SHIZUKU -> runShizuku(command, backend)
             CommandBackend.ROOT -> runProcess(arrayOf("su", "-c", command), backend)
             CommandBackend.APP_SHELL -> runProcess(arrayOf("sh", "-c", command), backend)
             CommandBackend.UNAVAILABLE -> CommandExecutionResult(
@@ -45,40 +41,19 @@ class PrivilegedCommandExecutor @Inject constructor() {
 
     fun status(): Map<String, String> = mapOf(
         "backend" to selectBackend().name,
-        "shizuku" to shizukuStatus(),
         "root" to if (rootAvailable) "available" else "unavailable"
     )
 
     fun startShell(): Pair<CommandBackend, Process> = when (val backend = selectBackend()) {
-        CommandBackend.SHIZUKU -> backend to shizukuProcess(arrayOf("sh"))
         CommandBackend.ROOT -> backend to ProcessBuilder("su").redirectErrorStream(true).start()
         CommandBackend.APP_SHELL -> backend to ProcessBuilder("sh").redirectErrorStream(true).start()
         CommandBackend.UNAVAILABLE -> error("No command execution backend is available")
     }
 
     private fun selectBackend(): CommandBackend = when {
-        shizukuAvailable() -> CommandBackend.SHIZUKU
         rootAvailable -> CommandBackend.ROOT
         appShellAvailable() -> CommandBackend.APP_SHELL
         else -> CommandBackend.UNAVAILABLE
-    }
-
-    private fun shizukuAvailable(): Boolean = try {
-        Shizuku.pingBinder() &&
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    } catch (error: Throwable) {
-        Log.d(TAG, "Shizuku unavailable", error)
-        false
-    }
-
-    private fun shizukuStatus(): String = try {
-        when {
-            !Shizuku.pingBinder() -> "not_running"
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "authorized"
-            else -> "permission_required"
-        }
-    } catch (_: Throwable) {
-        "unavailable"
     }
 
     private val rootAvailable: Boolean by lazy {
@@ -109,27 +84,8 @@ class PrivilegedCommandExecutor @Inject constructor() {
         false
     }
 
-    private fun runShizuku(command: String, backend: CommandBackend): CommandExecutionResult {
-        return readProcess(shizukuProcess(arrayOf("sh", "-c", command)), backend)
-    }
-
     private fun runProcess(command: Array<String>, backend: CommandBackend): CommandExecutionResult =
         readProcess(ProcessBuilder(*command).start(), backend)
-
-    /**
-     * `Shizuku.newProcess` is package-private and slated for removal; reflection is the
-     * transitional way to run shell commands until a UserService is adopted.
-     */
-    private fun shizukuProcess(command: Array<String>): Process {
-        val method = Shizuku::class.java.getDeclaredMethod(
-            "newProcess",
-            Array<String>::class.java,
-            Array<String>::class.java,
-            String::class.java
-        )
-        method.isAccessible = true
-        return method.invoke(null, command, null, null) as Process
-    }
 
     private fun readProcess(process: Process, backend: CommandBackend): CommandExecutionResult {
         val stdout = StringBuilder()

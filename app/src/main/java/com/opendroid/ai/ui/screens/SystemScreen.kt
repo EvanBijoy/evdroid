@@ -59,7 +59,6 @@ import com.opendroid.ai.ui.components.TelemetryBadge
 import com.opendroid.ai.ui.theme.AppTheme
 import com.opendroid.ai.ui.theme.MonoTelemetryStyle
 import com.opendroid.ai.ui.viewmodel.SettingsViewModel
-import rikka.shizuku.Shizuku
 
 @Composable
 fun SystemScreen(
@@ -73,7 +72,6 @@ fun SystemScreen(
     val config by viewModel.llmConfig.collectAsState()
 
     var accessibilityOk by remember { mutableStateOf(isAccessibilityEnabled(context)) }
-    var shizukuOk by remember { mutableStateOf(isShizukuReady()) }
     var notificationOk by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
     var batteryOk by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -130,7 +128,6 @@ fun SystemScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessibilityOk = isAccessibilityEnabled(context)
-                shizukuOk = isShizukuReady()
                 notificationOk = isNotificationListenerEnabled(context)
                 batteryOk = isIgnoringBatteryOptimizations(context)
                 overlayOk = Settings.canDrawOverlays(context)
@@ -185,16 +182,6 @@ fun SystemScreen(
                             tone = if (accessibilityOk) BadgeTone.ACTIVE else BadgeTone.GUARDRAIL,
                             onClick = {
                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            }
-                        )
-                        HairlineDivider()
-                        StatusRow(
-                            title = "Shizuku Bridge",
-                            subtitle = "Privileged shell hooks",
-                            badgeText = if (shizukuOk) "Bound" else "Unavailable",
-                            tone = if (shizukuOk) BadgeTone.ACTIVE else BadgeTone.NEUTRAL,
-                            onClick = {
-                                runCatching { Shizuku.requestPermission(1001) }
                             }
                         )
                         HairlineDivider()
@@ -580,10 +567,6 @@ private fun isAccessibilityEnabled(context: Context): Boolean {
     ) ?: return false
     return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
 }
-
-private fun isShizukuReady(): Boolean = runCatching {
-    Shizuku.pingBinder() && Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
-}.getOrDefault(false)
 
 private fun isNotificationListenerEnabled(context: Context): Boolean =
     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)

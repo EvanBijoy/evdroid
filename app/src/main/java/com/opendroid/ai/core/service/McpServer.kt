@@ -168,7 +168,7 @@ class McpServer @Inject constructor(
         .put(tool("execute_action", "Execute an existing OpenDroid action", objectSchema(
             JSONObject().put("action", stringSchema()).put("params", JSONObject().put("type", "object")),
             "action")))
-        .put(tool("run_privileged_command", "Run a command through Shizuku, root, or app shell", objectSchema(
+        .put(tool("run_privileged_command", "Run a command through root or app shell", objectSchema(
             JSONObject().put("command", stringSchema()), "command")))
         .put(tool("mcp_list_configs", "List persisted MCP endpoint configurations", JSONObject()))
         .put(tool("mcp_configure", "Create or update a persisted MCP endpoint configuration", objectSchema(

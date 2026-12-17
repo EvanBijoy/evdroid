@@ -89,7 +89,7 @@ class ModelFetcher @Inject constructor(
 
                 ProviderCatalog.GENIEX -> {
                     ModelFetchOutcome.Success(
-                        listOf("Qwen3-4B-Q4_0.gguf", "MAI-UI-2B-Q4_0.gguf").map { id ->
+                        listOf("Qwen3-VL-4B-Instruct-Q4_0.gguf", "Qwen3-4B-Q4_0.gguf").map { id ->
                             AIModel(id = id, displayName = id, provider = provider, isRecommended = true)
                         }
                     )

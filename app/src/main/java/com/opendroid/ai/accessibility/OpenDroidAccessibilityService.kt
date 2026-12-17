@@ -847,7 +847,7 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         return text
     }
 
-    suspend fun takeScreenshotAndEncode(): String? {
+    suspend fun takeScreenshotBitmap(): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return null
         }
@@ -863,24 +863,14 @@ class OpenDroidAccessibilityService : AccessibilityService() {
                                 val colorSpace = screenshotResult.colorSpace
                                 val bitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
                                 if (bitmap == null) {
+                                    hardwareBuffer.close()
                                     continuation.resume(null)
                                     return
                                 }
-                                val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, true)
                                 bitmap.recycle()
                                 hardwareBuffer.close()
-
-                                if (softwareBitmap == null) {
-                                    continuation.resume(null)
-                                    return
-                                }
-
-                                val outputStream = ByteArrayOutputStream()
-                                softwareBitmap.compress(Bitmap.CompressFormat.JPEG, 70, outputStream)
-                                val byteArray = outputStream.toByteArray()
-                                val base64String = Base64.encodeToString(byteArray, Base64.NO_WRAP)
-                                softwareBitmap.recycle()
-                                continuation.resume(base64String)
+                                continuation.resume(softwareBitmap)
                             } catch (e: Exception) {
                                 e.printStackTrace()
                                 continuation.resume(null)
@@ -896,6 +886,63 @@ class OpenDroidAccessibilityService : AccessibilityService() {
                 e.printStackTrace()
                 continuation.resume(null)
             }
+        }
+    }
+
+    suspend fun takeScreenshotAndEncode(): String? {
+        val softwareBitmap = takeScreenshotBitmap() ?: return null
+        return try {
+            val outputStream = ByteArrayOutputStream()
+            softwareBitmap.compress(Bitmap.CompressFormat.JPEG, 70, outputStream)
+            val byteArray = outputStream.toByteArray()
+            Base64.encodeToString(byteArray, Base64.NO_WRAP)
+        } finally {
+            softwareBitmap.recycle()
+        }
+    }
+
+    fun performBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+
+    fun swipeDirection(direction: String): Boolean {
+        val metrics = resources.displayMetrics
+        val w = metrics.widthPixels.toFloat()
+        val h = metrics.heightPixels.toFloat()
+        val (x1, y1, x2, y2) = when (direction.lowercase().trim()) {
+            "up" -> listOf(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.28f)
+            "down" -> listOf(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.72f)
+            "left" -> listOf(w * 0.80f, h * 0.5f, w * 0.20f, h * 0.5f)
+            "right" -> listOf(w * 0.20f, h * 0.5f, w * 0.80f, h * 0.5f)
+            else -> listOf(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.28f)
+        }
+        val path = android.graphics.Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun typeIntoXY(x: Float, y: Float, content: String, submit: Boolean = true): Boolean {
+        clickCoordinates(x, y)
+        Thread.sleep(260)
+        val editable = findNodeAt(x.toInt(), y.toInt(), requireEditable = true) ?: findFirstEditableNode()
+        if (editable == null) return false
+        return try {
+            editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, content)
+            }
+            val typed = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (typed && submit) {
+                Thread.sleep(150)
+                performImeEnter()
+            }
+            typed
+        } finally {
+            @Suppress("DEPRECATION")
+            editable.recycle()
         }
     }
 

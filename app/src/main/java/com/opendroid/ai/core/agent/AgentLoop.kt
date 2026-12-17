@@ -383,7 +383,7 @@ class AgentLoop @Inject constructor(
     private val conversationRepository: ConversationRepository,
     private val settingsRepository: com.opendroid.ai.data.repository.SettingsRepository,
     private val reEvalEngine: dagger.Lazy<ReEvaluationEngine>,
-    private val reactiveUiLoop: ReactiveUiLoop
+    private val visualAgentLoop: VisualAgentLoop
 ) : ChatAgent {
     // SupervisorJob so one failed task can't cancel the scope for every later one, and
     // a handler so anything that still escapes a launch is logged rather than fatal.
@@ -833,9 +833,9 @@ class AgentLoop @Inject constructor(
                     }
                 }
 
-                // 2. Reactive Observe → Act Loop for multi-step in-app UI goals
-                if (reactiveUiLoop.shouldUseReactiveLoop(query, isMultiStep)) {
-                    val loopResult = reactiveUiLoop.execute(
+                // 2. Generalized Vision-First Set-of-Mark Loop for multi-step in-app UI goals
+                if (visualAgentLoop.shouldUseVisualLoop(query, isMultiStep)) {
+                    val loopResult = visualAgentLoop.execute(
                         goal = query,
                         context = context,
                         onStepProgress = { desc ->
@@ -846,7 +846,7 @@ class AgentLoop @Inject constructor(
                         id = UUID.randomUUID().toString(),
                         text = loopResult.summary,
                         sender = ChatMessage.Sender.AGENT,
-                        modelBadge = "GenieX · Reactive"
+                        modelBadge = "GenieX · Visual SoM"
                     )
                     conversationRepository.insertMessage(sessionId, replyMsg)
                     memoryManager.storeMessage(replyMsg, sessionId)

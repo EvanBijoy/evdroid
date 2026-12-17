@@ -7,6 +7,7 @@ import android.util.Log
 import com.geniex.sdk.GenieXSdk
 import com.geniex.sdk.LlmWrapper
 import com.geniex.sdk.ModelManagerWrapper
+import com.geniex.sdk.VlmWrapper
 import com.geniex.sdk.bean.ChatMessage as GenieChatMessage
 import com.geniex.sdk.bean.ComputeUnitValue
 import com.geniex.sdk.bean.GenerationConfig
@@ -16,6 +17,9 @@ import com.geniex.sdk.bean.ModelConfig
 import com.geniex.sdk.bean.ProfilingData
 import com.geniex.sdk.bean.RuntimeIdValue
 import com.geniex.sdk.bean.SamplerConfig
+import com.geniex.sdk.bean.VlmChatMessage
+import com.geniex.sdk.bean.VlmContent
+import com.geniex.sdk.bean.VlmCreateInput
 import com.opendroid.ai.core.agent.ActionCategory
 import com.opendroid.ai.core.agent.ActionSchema
 import com.opendroid.ai.core.llm.LLMProvider
@@ -97,12 +101,17 @@ class GenieXProvider @Inject constructor(
     override val name: String = "GenieX (On-device)"
     override val availableModels: List<String>
         get() = discoverLocalModelFiles().map { it.name }.ifEmpty {
-            listOf("Qwen3-4B-Q4_0.gguf", "MAI-UI-2B-Q4_0.gguf")
+            listOf("Qwen3-VL-4B-Instruct-Q4_0.gguf", "Qwen3-4B-Q4_0.gguf")
         }
+
+    private sealed interface LoadedGenieModel {
+        data class Text(val wrapper: LlmWrapper) : LoadedGenieModel
+        data class Vision(val wrapper: VlmWrapper, val mmprojPath: String) : LoadedGenieModel
+    }
 
     private val mutex = Mutex()
     private val sdkInitialized = AtomicBoolean(false)
-    private var loadedWrapper: LlmWrapper? = null
+    private var loadedModel: LoadedGenieModel? = null
     private var loadedKey: String? = null
 
     private val perModelSettings = mutableMapOf<String, GenieXModelSettings>()
@@ -138,7 +147,7 @@ class GenieXProvider @Inject constructor(
             if (!dir.exists() || !dir.isDirectory) continue
             dir.listFiles()?.forEach { file ->
                 val lower = file.name.lowercase()
-                if (file.isFile && lower.endsWith(".gguf")) {
+                if (file.isFile && lower.endsWith(".gguf") && !lower.startsWith("mmproj")) {
                     candidates += file
                 } else if (file.isDirectory && (lower.contains("qairt") || File(file, "genie_config.json").exists())) {
                     candidates += file
@@ -146,6 +155,35 @@ class GenieXProvider @Inject constructor(
             }
         }
         return candidates.distinctBy { it.absolutePath }.sortedBy { it.name }
+    }
+
+    fun resolveMmprojPath(modelPath: String): String? {
+        if (modelPath.isBlank()) return null
+        val modelFile = File(modelPath)
+        val searchDirs = listOfNotNull(
+            modelFile.parentFile,
+            File(context.getExternalFilesDir(null) ?: context.filesDir, "models/geniex"),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        ).distinctBy { it.absolutePath }
+        val mmprojCandidates = searchDirs.flatMap { dir ->
+            dir.listFiles()?.filter { f ->
+                f.isFile && f.name.lowercase().let { it.startsWith("mmproj") && it.endsWith(".gguf") }
+            }.orEmpty()
+        }
+        if (mmprojCandidates.isEmpty()) return null
+        val isVl = modelFile.name.contains("vl", ignoreCase = true)
+        return if (isVl) {
+            mmprojCandidates.firstOrNull { it.name.contains("qwen", ignoreCase = true) || it.name.contains("vl", ignoreCase = true) }
+                ?.absolutePath ?: mmprojCandidates.first().absolutePath
+        } else {
+            null
+        }
+    }
+
+    fun isVlmReady(modelId: String? = null): Boolean {
+        val targetId = modelId ?: availableModels.firstOrNull() ?: return false
+        val path = resolveModelPath(targetId)
+        return resolveMmprojPath(path) != null
     }
 
     private fun resolveModelPath(modelId: String): String {
@@ -203,16 +241,20 @@ class GenieXProvider @Inject constructor(
         }
     }
 
-    private suspend fun getOrLoadWrapper(modelId: String): LlmWrapper = mutex.withLock {
+    private suspend fun getOrLoadModel(modelId: String): LoadedGenieModel = mutex.withLock {
         val modelPath = resolveModelPath(modelId).takeIf { it.isNotBlank() }
             ?: throw LLMErrorMapper.fromThrowable(name, modelId, IllegalStateException("Local model not found: $modelId"))
+        val mmprojPath = resolveMmprojPath(modelPath)
         val settings = getModelSettings(modelId)
-        val key = "$modelPath|${settings.runtime.sdkValue}|${settings.computeTarget.sdkValue}|${settings.nCtx}"
+        val key = "$modelPath|${mmprojPath.orEmpty()}|${settings.runtime.sdkValue}|${settings.computeTarget.sdkValue}|${settings.nCtx}"
 
-        loadedWrapper?.let { existing ->
+        loadedModel?.let { existing ->
             if (loadedKey == key) return@withLock existing
-            runCatching { existing.close() }
-            loadedWrapper = null
+            when (existing) {
+                is LoadedGenieModel.Text -> runCatching { existing.wrapper.close() }
+                is LoadedGenieModel.Vision -> runCatching { existing.wrapper.close() }
+            }
+            loadedModel = null
             loadedKey = null
         }
 
@@ -223,27 +265,51 @@ class GenieXProvider @Inject constructor(
         val modelConfig = ModelConfig().apply {
             nCtx = settings.nCtx
         }
-        val createInput = LlmCreateInput(
-            model_path = modelPath,
-            tokenizer_path = null,
-            config = modelConfig,
-            runtime_id = settings.runtime.sdkValue,
-            compute_unit = settings.computeTarget.sdkValue
-        )
 
-        val buildResult = try {
-            LlmWrapper.builder()
-                .llmCreateInput(createInput)
-                .dispatcher(Dispatchers.IO)
-                .build()
-        } catch (t: Throwable) {
-            throw LLMErrorMapper.fromThrowable(name, modelId, t)
+        val loaded: LoadedGenieModel = if (mmprojPath != null) {
+            val vlmInput = VlmCreateInput(
+                model_path = modelPath,
+                mmproj_path = mmprojPath,
+                config = modelConfig,
+                runtime_id = settings.runtime.sdkValue,
+                compute_unit = settings.computeTarget.sdkValue,
+                vit_device_id = null
+            )
+            val buildResult = try {
+                VlmWrapper.builder()
+                    .vlmCreateInput(vlmInput)
+                    .dispatcher(Dispatchers.IO)
+                    .build()
+            } catch (t: Throwable) {
+                throw LLMErrorMapper.fromThrowable(name, modelId, t)
+            }
+            val vlmWrapper = buildResult.getOrElse { err ->
+                throw LLMErrorMapper.fromThrowable(name, modelId, err)
+            }
+            LoadedGenieModel.Vision(vlmWrapper, mmprojPath)
+        } else {
+            val createInput = LlmCreateInput(
+                model_path = modelPath,
+                tokenizer_path = null,
+                config = modelConfig,
+                runtime_id = settings.runtime.sdkValue,
+                compute_unit = settings.computeTarget.sdkValue
+            )
+            val buildResult = try {
+                LlmWrapper.builder()
+                    .llmCreateInput(createInput)
+                    .dispatcher(Dispatchers.IO)
+                    .build()
+            } catch (t: Throwable) {
+                throw LLMErrorMapper.fromThrowable(name, modelId, t)
+            }
+            val wrapper = buildResult.getOrElse { err ->
+                throw LLMErrorMapper.fromThrowable(name, modelId, err)
+            }
+            LoadedGenieModel.Text(wrapper)
         }
 
-        val wrapper = buildResult.getOrElse { err ->
-            throw LLMErrorMapper.fromThrowable(name, modelId, err)
-        }
-        loadedWrapper = wrapper
+        loadedModel = loaded
         loadedKey = key
         _telemetry.value = _telemetry.value.copy(
             activeModelId = modelId,
@@ -251,7 +317,7 @@ class GenieXProvider @Inject constructor(
             computeTarget = settings.computeTarget,
             ramMb = readProcessRamMb()
         )
-        wrapper
+        loaded
     }
 
     override suspend fun complete(request: LLMRequest): LLMResponse = withContext(Dispatchers.IO) {
@@ -296,8 +362,8 @@ class GenieXProvider @Inject constructor(
             availableModels.first()
         }
 
-        val wrapper = try {
-            getOrLoadWrapper(modelId)
+        val loaded = try {
+            getOrLoadModel(modelId)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -320,23 +386,6 @@ class GenieXProvider @Inject constructor(
                 append("/no_think")
             }
         }
-        val genieMessages = buildList {
-            if (systemText.isNotBlank()) {
-                add(GenieChatMessage("system", systemText, emptyList(), null, null, null))
-            }
-            request.messages.forEach { msg ->
-                val role = if (msg.sender == ChatMessage.Sender.USER) "user" else "assistant"
-                add(GenieChatMessage(role, msg.text, emptyList(), null, null, null))
-            }
-        }.toTypedArray()
-
-        val formattedPrompt = try {
-            val tpl = wrapper.applyChatTemplate(genieMessages, null, true, false, false)
-            tpl.getOrNull()?.formattedText ?: buildFallbackPrompt(request)
-        } catch (t: Throwable) {
-            Log.w(TAG, "applyChatTemplate failed, using fallback prompt: ${t.message}")
-            buildFallbackPrompt(request)
-        }
 
         val genConfig = GenerationConfig().apply {
             maxTokens = request.maxTokens.coerceAtLeast(512)
@@ -353,9 +402,87 @@ class GenieXProvider @Inject constructor(
             }
         }
         val thinkFilter = ThinkTagStreamFilter()
+        val tempImageFiles = mutableListOf<File>()
         try {
-            runCatching { wrapper.reset() }
-            wrapper.generateStreamFlow(formattedPrompt, null, null, 0, genConfig).collect { event ->
+            val streamFlow = when (loaded) {
+                is LoadedGenieModel.Text -> {
+                    val genieMessages = buildList {
+                        if (systemText.isNotBlank()) {
+                            add(GenieChatMessage("system", systemText, emptyList(), null, null, null))
+                        }
+                        request.messages.forEach { msg ->
+                            val role = if (msg.sender == ChatMessage.Sender.USER) "user" else "assistant"
+                            add(GenieChatMessage(role, msg.text, emptyList(), null, null, null))
+                        }
+                    }.toTypedArray()
+                    val formattedPrompt = try {
+                        val tpl = loaded.wrapper.applyChatTemplate(genieMessages, null, true, false, false)
+                        tpl.getOrNull()?.formattedText ?: buildFallbackPrompt(request)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "applyChatTemplate failed, using fallback prompt: ${t.message}")
+                        buildFallbackPrompt(request)
+                    }
+                    runCatching { loaded.wrapper.reset() }
+                    loaded.wrapper.generateStreamFlow(formattedPrompt, null, null, 0, genConfig)
+                }
+                is LoadedGenieModel.Vision -> {
+                    val vlmMessages = buildList {
+                        if (systemText.isNotBlank()) {
+                            add(
+                                VlmChatMessage(
+                                    role = "system",
+                                    contents = listOf(VlmContent("text", systemText)),
+                                    toolCalls = emptyList(),
+                                    toolCallId = null,
+                                    toolName = null,
+                                    reasoningContent = null
+                                )
+                            )
+                        }
+                        request.messages.forEach { msg ->
+                            val role = if (msg.sender == ChatMessage.Sender.USER) "user" else "assistant"
+                            val contents = buildList {
+                                msg.imageBase64?.takeIf { it.isNotBlank() }?.let { imgData ->
+                                    val imgPath = if (imgData.startsWith("file://")) {
+                                        imgData.removePrefix("file://")
+                                    } else {
+                                        val bytes = android.util.Base64.decode(imgData, android.util.Base64.DEFAULT)
+                                        val tmp = File(context.cacheDir, "vlm_${System.nanoTime()}.jpg").apply {
+                                            writeBytes(bytes)
+                                        }
+                                        tempImageFiles += tmp
+                                        tmp.absolutePath
+                                    }
+                                    add(VlmContent("image", imgPath))
+                                }
+                                add(VlmContent("text", msg.text))
+                            }
+                            add(
+                                VlmChatMessage(
+                                    role = role,
+                                    contents = contents,
+                                    toolCalls = emptyList(),
+                                    toolCallId = null,
+                                    toolName = null,
+                                    reasoningContent = null
+                                )
+                            )
+                        }
+                    }.toTypedArray()
+                    val formattedPrompt = try {
+                        val tpl = loaded.wrapper.applyChatTemplate(vlmMessages, null, true, false)
+                        tpl.getOrNull()?.formattedText ?: buildFallbackPrompt(request)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "VLM applyChatTemplate failed, using fallback prompt: ${t.message}")
+                        buildFallbackPrompt(request)
+                    }
+                    val injectedConfig = loaded.wrapper.injectMediaPathsToConfig(vlmMessages, genConfig)
+                    runCatching { loaded.wrapper.reset() }
+                    loaded.wrapper.generateStreamFlow(formattedPrompt, injectedConfig)
+                }
+            }
+
+            streamFlow.collect { event ->
                 when (event) {
                     is LlmStreamResult.Token -> {
                         val cleaned = thinkFilter.push(event.text)
@@ -379,10 +506,15 @@ class GenieXProvider @Inject constructor(
                 }
             }
         } catch (c: CancellationException) {
-            runCatching { wrapper.stopStream() }
+            when (loaded) {
+                is LoadedGenieModel.Text -> runCatching { loaded.wrapper.stopStream() }
+                is LoadedGenieModel.Vision -> runCatching { loaded.wrapper.stopStream() }
+            }
             throw c
         } catch (t: Throwable) {
             throw LLMErrorMapper.fromThrowable(name, modelId, t)
+        } finally {
+            tempImageFiles.forEach { runCatching { it.delete() } }
         }
     }.flowOn(Dispatchers.IO)
 
@@ -431,8 +563,12 @@ class GenieXProvider @Inject constructor(
     }
 
     fun release() {
-        runCatching { loadedWrapper?.close() }
-        loadedWrapper = null
+        when (val current = loadedModel) {
+            is LoadedGenieModel.Text -> runCatching { current.wrapper.close() }
+            is LoadedGenieModel.Vision -> runCatching { current.wrapper.close() }
+            null -> {}
+        }
+        loadedModel = null
         loadedKey = null
     }
 }
