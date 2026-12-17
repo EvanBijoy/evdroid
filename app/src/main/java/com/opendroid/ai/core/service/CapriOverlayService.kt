@@ -118,7 +118,6 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var alertTriggerKey by mutableIntStateOf(0)
     private var lastInputWasVoice by mutableStateOf(false)
     private var shouldAutoListenAfterSpeech = false
-    private var executedActionThisTurn = false
     private var lastSpokenText = ""
     private var pendingAutoListenRunnable: Runnable? = null
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
@@ -153,8 +152,9 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 agentLoop.setAgentState(AgentState.Idle)
             }
             val askedQuestion = lastSpokenText.trimEnd().endsWith("?")
+            val executedAction = agentLoop.lastTurnExecutedAction
             val allowListen = shouldAutoListenAfterSpeech ||
-                (lastInputWasVoice && (!executedActionThisTurn || askedQuestion))
+                (lastInputWasVoice && (!executedAction || askedQuestion))
             shouldAutoListenAfterSpeech = false
 
             if (!isBusy &&
@@ -190,13 +190,6 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             cancelPendingAutoListen()
             shouldAutoListenAfterSpeech = false
             tts.stop()
-        }
-        serviceScope.launch {
-            agentLoop.agentState.collect { state ->
-                if (state is AgentState.ExecutingPlan) {
-                    executedActionThisTurn = true
-                }
-            }
         }
     }
 
@@ -271,7 +264,6 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     showOverlay()
                     sfx?.play(CapriSfx.OPEN)
                     if (launchMode == CapriOverlayActivity.MODE_HUD) {
-                        executedActionThisTurn = false
                         lastInputWasVoice = false
                         shouldAutoListenAfterSpeech = true
                         val greeting = CapriSoundEffects.timeOfDayGreeting()
@@ -465,7 +457,6 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     },
                                     onSend = { query ->
                                         cancelPendingAutoListen()
-                                        executedActionThisTurn = false
                                         sfx?.play(CapriSfx.PRESS)
                                         setOverlayFocusable(false)
                                         agentLoop.processQuery(query, this@CapriOverlayService, null)

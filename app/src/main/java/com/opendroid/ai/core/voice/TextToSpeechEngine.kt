@@ -36,6 +36,8 @@ class TextToSpeechEngine(
     private var isInitialized = false
     @Volatile
     private var pendingSpeech: Triple<String, String, Boolean>? = null
+    @Volatile
+    private var activeFinalUtteranceId: String? = null
     private var boundEnginePackage: String? = null
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -57,8 +59,11 @@ class TextToSpeechEngine(
                 Log.d(TAG, "TTS onStart: $utteranceId")
             }
             override fun onDone(utteranceId: String?) {
-                Log.d(TAG, "TTS onDone: $utteranceId")
-                mainHandler.post { onCompletionListener?.invoke(utteranceId.orEmpty()) }
+                Log.d(TAG, "TTS onDone: $utteranceId (final=$activeFinalUtteranceId)")
+                if (utteranceId == null || utteranceId == activeFinalUtteranceId) {
+                    activeFinalUtteranceId = null
+                    mainHandler.post { onCompletionListener?.invoke(utteranceId.orEmpty()) }
+                }
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
@@ -167,6 +172,7 @@ class TextToSpeechEngine(
         scope.launch {
             if (isInitialized && generation.get() == speechGeneration) {
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    activeFinalUtteranceId = utteranceId
                     if (isSherpaBound()) {
                         // Sherpa-ONNX Kokoro handles sentence segmentation natively in C++;
                         // sending one continuous utterance avoids inter-utterance word skipping.
@@ -191,6 +197,7 @@ class TextToSpeechEngine(
 
     fun stop() {
         pendingSpeech = null
+        activeFinalUtteranceId = null
         generation.incrementAndGet()
         scope.coroutineContext.cancelChildren()
         tts?.stop()

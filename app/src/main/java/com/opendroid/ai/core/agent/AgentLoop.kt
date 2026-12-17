@@ -521,6 +521,10 @@ class AgentLoop @Inject constructor(
     // Silences speech in progress; set by the TTS service and called from cancelCurrentTask.
     var onStopSpeakingCallback: (() -> Unit)? = null
 
+    @Volatile
+    var lastTurnExecutedAction: Boolean = false
+        private set
+
     // The contact picker the running task is waiting on, if any. Only its card may answer,
     // so a tap on an older card can never be read as an answer to this one.
     private class ActiveContactPicker(val messageId: String)
@@ -741,6 +745,7 @@ class AgentLoop @Inject constructor(
                 _chatError.value?.resumePlanId?.let { planManager.failPausedPlan(it) }
                 _chatError.value = null
                 _agentState.value = AgentState.Thinking
+                lastTurnExecutedAction = false
 
                 // 0a. Screen scan/summarize shortcut (handles multi-clause phrasing like "scan screen and summarize the mail")
                 if (AliasResolver.isScreenAnalyzeRequest(query)) {
@@ -835,6 +840,7 @@ class AgentLoop @Inject constructor(
 
                 // 2. Generalized Vision-First Set-of-Mark Loop for multi-step in-app UI goals
                 if (visualAgentLoop.shouldUseVisualLoop(query, isMultiStep)) {
+                    lastTurnExecutedAction = true
                     val loopResult = visualAgentLoop.execute(
                         goal = query,
                         context = context,
@@ -862,6 +868,7 @@ class AgentLoop @Inject constructor(
                 // 3. Intent Classification
                 val requiresAction = intentClassifier.requiresAction(query)
                 if (requiresAction) {
+                    lastTurnExecutedAction = true
                     generatePlan(userMsg, context, sessionId)
                 } else {
                     executeSimpleQuery(userMsg, sessionId)
@@ -878,6 +885,7 @@ class AgentLoop @Inject constructor(
         context: Context,
         sessionId: String
     ) {
+        lastTurnExecutedAction = true
         try {
             val plan = buildSingleStepPlan(originalQuery, alias.action, alias.baseParams)
             val validated = planManager.startNewPlan(plan, context, PlanStatus.PROPOSED)
