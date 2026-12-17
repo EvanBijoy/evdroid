@@ -857,27 +857,22 @@ class AgentLoop @Inject constructor(
         sessionId: String
     ) {
         try {
-            val speechText = humanizePreSpeech(alias.action)
-            onSpeakCallback?.invoke(speechText)
-
-            // Save agent response
-            val replyMsg = ChatMessage(
-                id = UUID.randomUUID().toString(),
-                text = speechText,
-                sender = ChatMessage.Sender.AGENT,
-                modelBadge = "alias"
-            )
-            conversationRepository.insertMessage(sessionId, replyMsg)
-            memoryManager.storeMessage(replyMsg, sessionId)
-
-            // Build a single-step plan from the alias
             val plan = buildSingleStepPlan(originalQuery, alias.action, alias.baseParams)
-
             val validated = planManager.startNewPlan(plan, context, PlanStatus.PROPOSED)
             val approval = settingsRepository.llmConfig.first().approvalSettings()
             if (AutoApprovalPolicy.shouldAutoApprove(approval.mode, approval.grantedActions, validated, originalQuery)) {
                 executePlanLoop(validated, context, sessionId, autoApproved = true)
             } else {
+                val speechText = humanizePreSpeech(alias.action)
+                onSpeakCallback?.invoke(speechText)
+                val replyMsg = ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    text = speechText,
+                    sender = ChatMessage.Sender.AGENT,
+                    modelBadge = "alias"
+                )
+                conversationRepository.insertMessage(sessionId, replyMsg)
+                memoryManager.storeMessage(replyMsg, sessionId)
                 proposePlan(validated, sessionId)
             }
         } catch (e: CancellationException) {

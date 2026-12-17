@@ -79,8 +79,8 @@ import com.opendroid.ai.data.models.ChatMessage
 import com.opendroid.ai.data.repository.SettingsRepository
 import com.opendroid.ai.ui.components.BadgeTone
 import com.opendroid.ai.ui.components.CapriEventStyle
-import com.opendroid.ai.ui.components.CapriPerchSprite
 import com.opendroid.ai.ui.components.CapriSpriteState
+import com.opendroid.ai.ui.components.CapriSpriteStrip
 import com.opendroid.ai.ui.components.CapriSwirlRibbons
 import com.opendroid.ai.ui.components.TelemetryBadge
 import com.opendroid.ai.ui.theme.AppTheme
@@ -563,21 +563,28 @@ internal fun CapriOverlayCard(
             }
         }
 
-        // Perched Capri Sprite gripping top-right card edge + swirl ribbon arrival
+        // Lying-down Capri along the top-right edge of the HUD card + swirl ribbon arrival
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = (-6).dp, y = (-36).dp)
+                .offset(x = (-6).dp, y = (-68).dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    pokeLine = "Systems hot. What's the move?"
+                }
         ) {
-            CapriPerchSprite(
-                state = spriteState,
-                size = 72.dp,
-                onPoke = { pokeLine = it }
+            CapriSpriteStrip(
+                resId = R.drawable.capri_sprite_laydown,
+                frameCount = 60,
+                frameDelayMs = 36L,
+                modifier = Modifier.size(156.dp, 105.dp)
             )
             CapriSwirlRibbons(
                 triggerKey = swirlTriggerKey,
-                modifier = Modifier.size(104.dp, 94.dp)
+                modifier = Modifier.size(120.dp, 108.dp)
             )
         }
     }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +58,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.opendroid.ai.R
 import com.opendroid.ai.CapriOverlayActivity
 import com.opendroid.ai.CapriOverlayCard
 import com.opendroid.ai.MainActivity
@@ -68,11 +70,10 @@ import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.data.models.LLMConfig
 import com.opendroid.ai.data.repository.ConversationRepository
 import com.opendroid.ai.data.repository.SettingsRepository
-import com.opendroid.ai.ui.components.CapriCharacterRig
 import com.opendroid.ai.ui.components.CapriEdgeAlertView
 import com.opendroid.ai.ui.components.CapriEventStyle
 import com.opendroid.ai.ui.components.CapriPixelBlockTransition
-import com.opendroid.ai.ui.components.CapriSpriteState
+import com.opendroid.ai.ui.components.CapriSpriteStrip
 import com.opendroid.ai.ui.theme.AppTheme
 import com.opendroid.ai.ui.theme.MonoTelemetryStyle
 import com.opendroid.ai.ui.theme.OpenDroidTheme
@@ -130,14 +131,22 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         sfx = CapriSoundEffects(this)
         val tts = TextToSpeechEngine(this, settingsRepository).also { ttsEngine = it }
         tts.onCompletionListener = {
-            if (agentLoop.agentState.value is AgentState.Speaking) {
+            val currentState = agentLoop.agentState.value
+            val isBusy = currentState is AgentState.Thinking || currentState is AgentState.ExecutingPlan
+            if (currentState is AgentState.Speaking) {
                 agentLoop.setAgentState(AgentState.Idle)
             }
-            if (overlayView != null &&
+            if (!isBusy &&
+                overlayView != null &&
                 eventStyle == CapriEventStyle.NONE &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             ) {
-                autoListenCounter++
+                mainHandler.postDelayed({
+                    val stillIdle = agentLoop.agentState.value is AgentState.Idle
+                    if (stillIdle && overlayView != null && eventStyle == CapriEventStyle.NONE) {
+                        autoListenCounter++
+                    }
+                }, 220L)
             }
         }
         agentLoop.onSpeakCallback = { text -> tts.speak(text) }
@@ -341,9 +350,12 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     ttsEngine?.speak("Aborted!")
                                 }
                         ) {
-                            CapriCharacterRig(
-                                state = CapriSpriteState.ALERT,
-                                size = 68.dp
+                            CapriSpriteStrip(
+                                resId = R.drawable.capri_sprite_glitch,
+                                frameCount = 10,
+                                frameDelayMs = 85L,
+                                mirror = true,
+                                modifier = Modifier.size(92.dp, 148.dp)
                             )
                             Surface(
                                 shape = CutCornerShape(topEnd = 5.dp, bottomStart = 5.dp),
