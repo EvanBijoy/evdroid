@@ -70,24 +70,32 @@ class ReactiveUiLoop @Inject constructor(
     suspend fun execute(
         goal: String,
         context: Context,
-        onStepProgress: (String) -> Unit
+        onStepProgress: (String) -> Unit,
+        maxSteps: Int = MAX_STEPS,
+        skipInitialLaunch: Boolean = false,
+        stopWhen: (() -> Boolean)? = null
     ): ReactiveLoopResult {
         val history = mutableListOf<String>()
         var stepsExecuted = 0
 
         // 1. If the goal starts with opening an app, launch it immediately and let UI settle.
-        extractLeadingAppLaunch(goal)?.let { appName ->
-            onStepProgress("Opening $appName…")
-            val res = actionDispatcher.execute("OPEN_APP", mapOf("appName" to appName), context)
-            stepsExecuted++
-            history += "Step $stepsExecuted: OPEN_APP(appName=\"$appName\") -> ${if (res.success) res.data ?: "OK" else res.error ?: "FAILED"}"
-            delay(POST_LAUNCH_DELAY_MS)
+        if (!skipInitialLaunch) {
+            extractLeadingAppLaunch(goal)?.let { appName ->
+                onStepProgress("Opening $appName…")
+                val res = actionDispatcher.execute("OPEN_APP", mapOf("appName" to appName), context)
+                stepsExecuted++
+                history += "Step $stepsExecuted: OPEN_APP(appName=\"$appName\") -> ${if (res.success) res.data ?: "OK" else res.error ?: "FAILED"}"
+                delay(POST_LAUNCH_DELAY_MS)
+            }
         }
 
         var previousSignature = ""
         var repeatedSignatureCount = 0
 
-        for (step in 1..MAX_STEPS) {
+        for (step in 1..maxSteps) {
+            if (stopWhen?.invoke() == true) {
+                return ReactiveLoopResult(true, "Completed: $goal", stepsExecuted)
+            }
             val service = OpenDroidAccessibilityService.getInstance()
                 ?: return ReactiveLoopResult(false, "Accessibility Service is not active.", stepsExecuted)
 
@@ -161,6 +169,9 @@ class ReactiveUiLoop @Inject constructor(
             }
 
             delay(POST_ACTION_DELAY_MS)
+            if (stopWhen?.invoke() == true) {
+                return ReactiveLoopResult(true, "Completed: $goal", stepsExecuted)
+            }
         }
 
         return ReactiveLoopResult(

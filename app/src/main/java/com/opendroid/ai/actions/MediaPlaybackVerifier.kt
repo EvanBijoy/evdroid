@@ -21,7 +21,10 @@ interface MediaPlaybackVerifier {
     suspend fun awaitVerifiedPlayback(
         context: Context,
         app: String,
-        query: String
+        query: String,
+        baselineTitle: String? = null,
+        baselineState: Int? = null,
+        timeoutMs: Long = 5_000L
     ): Boolean
 }
 
@@ -31,12 +34,15 @@ class AndroidMediaPlaybackVerifier @Inject constructor() : MediaPlaybackVerifier
     override suspend fun awaitVerifiedPlayback(
         context: Context,
         app: String,
-        query: String
+        query: String,
+        baselineTitle: String?,
+        baselineState: Int?,
+        timeoutMs: Long
     ): Boolean {
         val sessionManager = context.getSystemService(MediaSessionManager::class.java)
             ?: return false
         val listenerComponent = ComponentName(context, OpenDroidNotificationListener::class.java)
-        val deadline = System.currentTimeMillis() + VERIFICATION_TIMEOUT_MS
+        val deadline = System.currentTimeMillis() + timeoutMs
 
         do {
             val controllers = try {
@@ -50,9 +56,12 @@ class AndroidMediaPlaybackVerifier @Inject constructor() : MediaPlaybackVerifier
             }
 
             if (controllers.any { controller ->
-                    isTargetApp(controller.packageName, app) &&
-                        controller.playbackState?.state == PlaybackState.STATE_PLAYING &&
-                        matchesQuery(controller.metadata, query)
+                    if (!isTargetApp(controller.packageName, app)) return@any false
+                    if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) return@any false
+                    val currentTitle = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    matchesQuery(controller.metadata, query) ||
+                        (!currentTitle.isNullOrBlank() && currentTitle != baselineTitle) ||
+                        (baselineState != PlaybackState.STATE_PLAYING && controller.metadata != null)
                 }) {
                 return true
             }

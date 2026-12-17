@@ -157,4 +157,26 @@ object MediaSessionHelper {
             false
         }
     }
+
+    fun getAppPlaybackSnapshot(context: Context, app: String): Pair<Int?, String?> {
+        val controller = getControllers(context).firstOrNull {
+            AndroidMediaPlaybackVerifier.isTargetApp(it.packageName, app)
+        } ?: return null to null
+        return controller.playbackState?.state to controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+    }
+
+    fun isAppPlaying(
+        context: Context,
+        app: String,
+        baselineTitle: String? = null,
+        baselineState: Int? = null
+    ): Boolean {
+        return getControllers(context).any { controller ->
+            if (!AndroidMediaPlaybackVerifier.isTargetApp(controller.packageName, app)) return@any false
+            if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) return@any false
+            val title = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            (!title.isNullOrBlank() && title != baselineTitle) ||
+                (baselineState != PlaybackState.STATE_PLAYING && controller.metadata != null)
+        }
+    }
 }

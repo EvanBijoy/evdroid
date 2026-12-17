@@ -111,8 +111,17 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var eventStyle by mutableStateOf(CapriEventStyle.NONE)
     private var alertTriggerKey by mutableIntStateOf(0)
     private var lastInputWasVoice by mutableStateOf(false)
+    private var shouldAutoListenAfterSpeech = false
+    private var executedActionThisTurn = false
+    private var lastSpokenText = ""
+    private var pendingAutoListenRunnable: Runnable? = null
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
     private var autoListenCounter by mutableIntStateOf(0)
+
+    private fun cancelPendingAutoListen() {
+        pendingAutoListenRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingAutoListenRunnable = null
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -137,27 +146,45 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             if (currentState is AgentState.Speaking) {
                 agentLoop.setAgentState(AgentState.Idle)
             }
+            val askedQuestion = lastSpokenText.trimEnd().endsWith("?")
+            val allowListen = shouldAutoListenAfterSpeech ||
+                (lastInputWasVoice && (!executedActionThisTurn || askedQuestion))
+            shouldAutoListenAfterSpeech = false
+
             if (!isBusy &&
-                lastInputWasVoice &&
+                allowListen &&
                 overlayView != null &&
+                hudVisible &&
                 eventStyle == CapriEventStyle.NONE &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             ) {
-                mainHandler.postDelayed({
+                cancelPendingAutoListen()
+                val runnable = Runnable {
                     val stillIdle = agentLoop.agentState.value is AgentState.Idle
-                    if (stillIdle && lastInputWasVoice && overlayView != null && eventStyle == CapriEventStyle.NONE) {
+                    if (stillIdle && overlayView != null && hudVisible && eventStyle == CapriEventStyle.NONE) {
+                        lastInputWasVoice = false
                         autoListenCounter++
                     }
-                }, 220L)
+                }
+                pendingAutoListenRunnable = runnable
+                mainHandler.postDelayed(runnable, 240L)
             }
         }
         tts.onErrorListener = {
+            shouldAutoListenAfterSpeech = false
             if (agentLoop.agentState.value is AgentState.Speaking) {
                 agentLoop.setAgentState(AgentState.Idle)
             }
         }
-        agentLoop.onSpeakCallback = { text -> tts.speak(text) }
-        agentLoop.onStopSpeakingCallback = { tts.stop() }
+        agentLoop.onSpeakCallback = { text ->
+            lastSpokenText = text
+            tts.speak(text)
+        }
+        agentLoop.onStopSpeakingCallback = {
+            cancelPendingAutoListen()
+            shouldAutoListenAfterSpeech = false
+            tts.stop()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -167,9 +194,13 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         }
         when (intent?.action) {
             ACTION_HIDE -> {
+                cancelPendingAutoListen()
+                shouldAutoListenAfterSpeech = false
                 dismissWithAnimation()
             }
             ACTION_FOCUS_NUDGE -> {
+                cancelPendingAutoListen()
+                shouldAutoListenAfterSpeech = false
                 pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingCloseRunnable = null
                 launchMode = CapriOverlayActivity.MODE_HUD
@@ -189,6 +220,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 scheduleAlertAutoDismiss()
             }
             ACTION_SYSTEM_EVENT -> {
+                cancelPendingAutoListen()
+                shouldAutoListenAfterSpeech = false
                 pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingCloseRunnable = null
                 launchMode = CapriOverlayActivity.MODE_HUD
@@ -225,7 +258,14 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     showOverlay()
                     sfx?.play(CapriSfx.OPEN)
                     if (launchMode == CapriOverlayActivity.MODE_HUD) {
-                        ttsEngine?.speak(CapriSoundEffects.timeOfDayGreeting())
+                        executedActionThisTurn = false
+                        lastInputWasVoice = false
+                        shouldAutoListenAfterSpeech = true
+                        val greeting = CapriSoundEffects.timeOfDayGreeting()
+                        lastSpokenText = greeting
+                        ttsEngine?.speak(greeting)
+                    } else {
+                        shouldAutoListenAfterSpeech = false
                     }
                 } else {
                     hudVisible = true
@@ -236,6 +276,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        cancelPendingAutoListen()
         pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingCloseRunnable = null
         removeOverlay()
@@ -292,6 +333,11 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 }
 
                 val isExecuting = agentState is AgentState.ExecutingPlan
+                LaunchedEffect(agentState) {
+                    if (agentState is AgentState.ExecutingPlan) {
+                        executedActionThisTurn = true
+                    }
+                }
                 val isEdgeAlert = !isExecuting && eventStyle != CapriEventStyle.NONE
                 LaunchedEffect(isExecuting, eventStyle) {
                     val view = overlayView ?: return@LaunchedEffect
@@ -403,18 +449,26 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     swirlTriggerKey = alertTriggerKey,
                                     onVoiceTurnChanged = { lastInputWasVoice = it },
                                     onInterruptSpeech = {
+                                        cancelPendingAutoListen()
+                                        shouldAutoListenAfterSpeech = false
                                         ttsEngine?.stop()
                                         agentLoop.onStopSpeakingCallback?.invoke()
                                     },
                                     onSend = { query ->
+                                        cancelPendingAutoListen()
+                                        executedActionThisTurn = false
                                         sfx?.play(CapriSfx.PRESS)
                                         setOverlayFocusable(false)
                                         agentLoop.processQuery(query, this@CapriOverlayService, null)
                                     },
                                     onDismiss = {
+                                        cancelPendingAutoListen()
+                                        shouldAutoListenAfterSpeech = false
                                         dismissWithAnimation()
                                     },
                                     onOpenFullLink = {
+                                        cancelPendingAutoListen()
+                                        shouldAutoListenAfterSpeech = false
                                         sfx?.play(CapriSfx.PRESS)
                                         startActivity(Intent(this@CapriOverlayService, MainActivity::class.java).apply {
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -423,6 +477,10 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                         stopSelf()
                                     },
                                     onInputFocusChanged = { focused ->
+                                        if (focused) {
+                                            cancelPendingAutoListen()
+                                            shouldAutoListenAfterSpeech = false
+                                        }
                                         setOverlayFocusable(focused)
                                     }
                                 )

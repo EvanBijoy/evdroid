@@ -17,11 +17,12 @@ import javax.inject.Singleton
 
 @Singleton
 class MediaActions @Inject constructor(
-    private val playbackVerifier: MediaPlaybackVerifier
+    private val playbackVerifier: MediaPlaybackVerifier,
+    private val reactiveUiLoop: dagger.Lazy<com.opendroid.ai.core.agent.ReactiveUiLoop>
 ) {
 
     fun getActions(): List<Action> = listOf(
-        PlayMusicAction(playbackVerifier),
+        PlayMusicAction(playbackVerifier, reactiveUiLoop),
         PauseMusicAction(),
         ResumeMusicAction(),
         NextTrackAction(),
@@ -29,13 +30,14 @@ class MediaActions @Inject constructor(
         SetVolumeMusicAction(),
         NowPlayingInfoAction(),
         SeekMediaAction(),
-        PlayYoutubeAction(playbackVerifier),
+        PlayYoutubeAction(playbackVerifier, reactiveUiLoop),
         TakePhotoAction(),
         RecordVideoAction()
     )
 
     private class PlayMusicAction(
-        private val playbackVerifier: MediaPlaybackVerifier
+        private val playbackVerifier: MediaPlaybackVerifier,
+        private val reactiveUiLoop: dagger.Lazy<com.opendroid.ai.core.agent.ReactiveUiLoop>
     ) : Action {
         override val name: String = "PLAY_MUSIC"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
@@ -47,9 +49,11 @@ class MediaActions @Inject constructor(
                     return ActionResult(false, null, "That music app is not supported.")
                 }
 
+                val (baselineState, baselineTitle) = MediaSessionHelper.getAppPlaybackSnapshot(context, normalizedApp)
+
                 // 1. Prefer direct background MediaController.playFromSearch when a session is active (no UI switch)
                 if (query.isNotBlank() && MediaSessionHelper.playFromActiveSession(context, normalizedApp, query)) {
-                    if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
+                    if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query, baselineTitle, baselineState, 2_500L)) {
                         return ActionResult(true, "Playing '$query' in the background!", null)
                     }
                 }
@@ -88,24 +92,21 @@ class MediaActions @Inject constructor(
                     return ActionResult(false, null, "The requested music app isn't available on this device.")
                 }
                 context.startActivity(intent)
-                if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
+                if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query, baselineTitle, baselineState, 2_000L)) {
                     ActionResult(true, if (query.isNotEmpty()) "Playing '$query' for you!" else "Music is playing!", null)
                 } else {
-                    // Fallback: if Spotify/YTM opened a search results page, tap the first Play/track row below the search bar
-                    val service = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
-                    if (service != null && query.isNotBlank()) {
-                        kotlinx.coroutines.delay(1500L)
-                        val nodes = service.dumpInteractiveNodes(maxNodes = 60)
-                        val resultMatch = nodes.firstOrNull { node ->
-                            !node.editable &&
-                                node.centerY in 360..2150 &&
-                                (node.contentDesc.equals("Play", ignoreCase = true) ||
-                                    node.contentDesc.startsWith("Play ", ignoreCase = true) ||
-                                    node.text.contains(query, ignoreCase = true) ||
-                                    node.contentDesc.contains(query, ignoreCase = true))
-                        }
-                        val tapped = resultMatch?.let { service.clickNode(it.index) } ?: false
-                        if (tapped && playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
+                    // Use the Observe → Act Accessibility UI loop on Spotify/YTM search results to tap the real track/Play button
+                    if (query.isNotBlank() && com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance() != null) {
+                        kotlinx.coroutines.delay(1400L)
+                        reactiveUiLoop.get().execute(
+                            goal = "Tap the Play button or top song result for '$query' in $normalizedApp so playback starts, then DONE",
+                            context = context,
+                            onStepProgress = {},
+                            maxSteps = 4,
+                            skipInitialLaunch = true,
+                            stopWhen = { MediaSessionHelper.isAppPlaying(context, normalizedApp, baselineTitle, baselineState) }
+                        )
+                        if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query, baselineTitle, baselineState, 2_500L)) {
                             return ActionResult(true, "Playing '$query'!", null)
                         }
                     }
@@ -227,12 +228,14 @@ class MediaActions @Inject constructor(
     }
 
     private class PlayYoutubeAction(
-        private val playbackVerifier: MediaPlaybackVerifier
+        private val playbackVerifier: MediaPlaybackVerifier,
+        private val reactiveUiLoop: dagger.Lazy<com.opendroid.ai.core.agent.ReactiveUiLoop>
     ) : Action {
         override val name: String = "PLAY_YOUTUBE"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             val query = params["query"] ?: ""
             return try {
+                val (baselineState, baselineTitle) = MediaSessionHelper.getAppPlaybackSnapshot(context, "youtube")
                 val encQuery = URLEncoder.encode(query, "UTF-8")
                 val uri = "https://www.youtube.com/results?search_query=$encQuery".toUri()
                 val intent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -241,7 +244,18 @@ class MediaActions @Inject constructor(
                 }
                 if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                    if (playbackVerifier.awaitVerifiedPlayback(context, "youtube", query)) {
+                    if (query.isNotBlank() && com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance() != null) {
+                        kotlinx.coroutines.delay(1600L)
+                        reactiveUiLoop.get().execute(
+                            goal = "Tap the first video result for '$query' on YouTube so it starts playing, then DONE",
+                            context = context,
+                            onStepProgress = {},
+                            maxSteps = 4,
+                            skipInitialLaunch = true,
+                            stopWhen = { MediaSessionHelper.isAppPlaying(context, "youtube", baselineTitle, baselineState) }
+                        )
+                    }
+                    if (playbackVerifier.awaitVerifiedPlayback(context, "youtube", query, baselineTitle, baselineState, 3_000L)) {
                         ActionResult(true, if (query.isNotEmpty()) "Playing '$query' on YouTube!" else "YouTube is playing!", null)
                     } else {
                         ActionResult(false, null, "YouTube opened, but playback could not be verified.")
