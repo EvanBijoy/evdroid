@@ -28,13 +28,13 @@ class CapriSystemEvents(private val context: Context) {
                 Intent.ACTION_POWER_CONNECTED -> {
                     dispatchEvent(
                         style = CapriEventStyle.CHARGING,
-                        message = "Fresh voltage — jacked in and charging."
+                        message = "Fresh juice. Way better."
                     )
                 }
                 Intent.ACTION_BATTERY_LOW -> {
                     dispatchEvent(
                         style = CapriEventStyle.BATTERY_LOW,
-                        message = "Low juice, runner — plug me in before I flatline."
+                        message = "Plug me in before I pass out."
                     )
                 }
             }
@@ -52,7 +52,7 @@ class CapriSystemEvents(private val context: Context) {
                     lastThermalAlertMs = now
                     dispatchEvent(
                         style = CapriEventStyle.THERMAL,
-                        message = "NPU's running hot — give the rig a breather, runner."
+                        message = "Getting toasty in here. Give it a sec."
                     )
                 }
             }

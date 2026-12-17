@@ -26,7 +26,7 @@ object UsageStatsHelper {
 
     fun getDailyScreenTimeSummary(context: Context): String {
         if (!hasUsageAccess(context)) {
-            return "Usage Access isn't granted yet, runner. Enable it in RIG > Usage Access so I can read your screen time."
+            return "Usage Access isn't granted yet. Flip it on in RIG so I can check your screen time."
         }
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return "Usage stats service unavailable on this device."
@@ -44,7 +44,7 @@ object UsageStatsHelper {
             .filter { it.totalTimeInForeground >= 60_000L && it.packageName != context.packageName }
 
         if (stats.isEmpty()) {
-            return "Barely any screen time logged today yet, runner."
+            return "Barely any screen time logged today yet."
         }
 
         val aggregated = LinkedHashMap<String, Long>()

@@ -64,7 +64,7 @@ object FocusGuard {
         nudgedThisSession = true
         val appLabel = watchedApps[pkg] ?: "this feed"
         val mins = (elapsedMs / 60_000L).coerceAtLeast(limitMinutes)
-        val nudgeText = "You've been scrolling $appLabel for $mins minutes, runner. Want to wrap up or keep going?"
+        val nudgeText = "$mins minutes in $appLabel? Snap out of it."
 
         if (Settings.canDrawOverlays(context)) {
             runCatching {

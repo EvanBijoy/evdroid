@@ -222,7 +222,7 @@ fun CommandScreen(
                             text = pokeLine ?: if (telemetry.tokensPerSec > 0.0) {
                                 String.format("%.1f t/s · %dms · %d MB", telemetry.tokensPerSec, telemetry.ttftMs.toInt(), telemetry.ramMb)
                             } else {
-                                "Snapdragon NPU · Ready for input, runner."
+                                "Snapdragon NPU ready."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textPrimary
@@ -348,7 +348,7 @@ fun CommandScreen(
             ) {
                 if (input.isEmpty()) {
                     Text(
-                        text = "Link command or ask screen, runner…",
+                        text = "Command or ask what's on screen...",
                         style = MaterialTheme.typography.bodyLarge,
                         color = colors.textSecondary
                     )

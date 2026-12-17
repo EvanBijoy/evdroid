@@ -85,9 +85,9 @@ class CapriSoundEffects(context: Context) {
     companion object {
         fun timeOfDayGreeting(hour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): String {
             return when {
-                hour in 5..11 -> "Good morning, runner."
-                hour >= 22 || hour < 5 -> "Isn't it late, runner?"
-                else -> "Miss me, runner?"
+                hour in 5..11 -> "Good morning!"
+                hour >= 22 || hour < 5 -> "Isn't it late?"
+                else -> "Miss me?"
             }
         }
     }

@@ -18,13 +18,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +51,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
 import kotlin.math.sin
@@ -51,13 +61,20 @@ import kotlin.random.Random
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.opendroid.ai.R
 import com.opendroid.ai.ui.theme.AppTheme
 import com.opendroid.ai.ui.theme.MonoTelemetryStyle
+import com.opendroid.ai.ui.theme.ShareTechMonoFontFamily
 import kotlinx.coroutines.delay
 
 enum class CapriSpriteState {
@@ -70,10 +87,10 @@ enum class CapriSpriteState {
 }
 
 private val POKE_LINES = listOf(
-    "Watch the hair, runner!",
-    "NPU's purring — give me a real target.",
-    "Careful, we're wired straight into your Accessibility tree.",
-    "All systems jacked in. Hit me with a command!"
+    "Watch the hair!",
+    "NPU's purring. Give me a real target.",
+    "Careful, we're wired straight into your screen.",
+    "All systems hot. What's the play?"
 )
 
 /**
@@ -508,6 +525,384 @@ fun CapriEventAuraOverlay(
                 }
             }
             CapriEventStyle.NONE -> Unit
+        }
+    }
+}
+
+enum class BubbleTailDirection {
+    DOWN_LEFT,
+    DOWN_RIGHT,
+    UP_RIGHT
+}
+
+/**
+ * Exact `capri-desktop` CRT speech bubble (`Pasted image (3)`):
+ * chamfered octagonal cyan outline, scanline CRT fill, crimson left bar,
+ * dim `> sys:` line, `CAPRI:` crimson label, cyan reply text, and pointed tail.
+ */
+@Composable
+fun CapriCrtSpeechBubble(
+    sysLine: String,
+    message: String,
+    tail: BubbleTailDirection = BubbleTailDirection.DOWN_LEFT,
+    modifier: Modifier = Modifier
+) {
+    val cyan = Color(0xFF38D9F5)
+    val textCyan = Color(0xFF32B8FF)
+    val crimson = Color(0xFFE82246)
+    val crtBg = Color(0xF206090D)
+
+    val infinite = rememberInfiniteTransition(label = "crt_cursor")
+    val cursorAlpha by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(480, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cursor_blink"
+    )
+
+    Box(
+        modifier = modifier
+            .widthIn(max = 248.dp)
+            .padding(
+                top = if (tail == BubbleTailDirection.UP_RIGHT) 12.dp else 0.dp,
+                bottom = if (tail != BubbleTailDirection.UP_RIGHT) 12.dp else 0.dp
+            )
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val cut = 8.dp.toPx()
+            val w = size.width
+            val h = size.height
+            val boxPath = Path().apply {
+                moveTo(cut, 0f)
+                lineTo(w - cut, 0f)
+                lineTo(w, cut)
+                lineTo(w, h - cut)
+                lineTo(w - cut, h)
+                lineTo(cut, h)
+                lineTo(0f, h - cut)
+                lineTo(0f, cut)
+                close()
+            }
+            drawPath(path = boxPath, color = crtBg)
+
+            var y = 3f
+            while (y < h - 2f) {
+                drawLine(
+                    color = cyan.copy(alpha = 0.055f),
+                    start = Offset(3f, y),
+                    end = Offset(w - 3f, y),
+                    strokeWidth = 1f
+                )
+                y += 4f
+            }
+
+            drawPath(
+                path = boxPath,
+                color = cyan,
+                style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
+            )
+
+            val tailPath = Path()
+            val tailOutline = Path()
+            when (tail) {
+                BubbleTailDirection.DOWN_LEFT -> {
+                    val x0 = 26.dp.toPx().coerceAtMost(w * 0.4f)
+                    tailPath.apply {
+                        moveTo(x0, h - 1f)
+                        lineTo(x0 + 18.dp.toPx(), h - 1f)
+                        lineTo(x0 + 6.dp.toPx(), h + 11.dp.toPx())
+                        close()
+                    }
+                    tailOutline.apply {
+                        moveTo(x0, h)
+                        lineTo(x0 + 6.dp.toPx(), h + 11.dp.toPx())
+                        lineTo(x0 + 18.dp.toPx(), h)
+                    }
+                }
+                BubbleTailDirection.DOWN_RIGHT -> {
+                    val x0 = (w - 44.dp.toPx()).coerceAtLeast(w * 0.5f)
+                    tailPath.apply {
+                        moveTo(x0, h - 1f)
+                        lineTo(x0 + 18.dp.toPx(), h - 1f)
+                        lineTo(x0 + 12.dp.toPx(), h + 11.dp.toPx())
+                        close()
+                    }
+                    tailOutline.apply {
+                        moveTo(x0, h)
+                        lineTo(x0 + 12.dp.toPx(), h + 11.dp.toPx())
+                        lineTo(x0 + 18.dp.toPx(), h)
+                    }
+                }
+                BubbleTailDirection.UP_RIGHT -> {
+                    val x0 = (w - 48.dp.toPx()).coerceAtLeast(w * 0.5f)
+                    tailPath.apply {
+                        moveTo(x0, 1f)
+                        lineTo(x0 + 18.dp.toPx(), 1f)
+                        lineTo(x0 + 12.dp.toPx(), -11.dp.toPx())
+                        close()
+                    }
+                    tailOutline.apply {
+                        moveTo(x0, 0f)
+                        lineTo(x0 + 12.dp.toPx(), -11.dp.toPx())
+                        lineTo(x0 + 18.dp.toPx(), 0f)
+                    }
+                }
+            }
+            drawPath(path = tailPath, color = crtBg)
+            drawPath(
+                path = tailOutline,
+                color = cyan,
+                style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(crimson)
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Column {
+                Text(
+                    text = "> $sysLine",
+                    fontFamily = ShareTechMonoFontFamily,
+                    fontStyle = FontStyle.Italic,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = Color(0xFF848D9A)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = crimson, fontWeight = FontWeight.Bold)) {
+                            append("CAPRI: ")
+                        }
+                        withStyle(SpanStyle(color = textCyan)) {
+                            append(message)
+                        }
+                        if (cursorAlpha > 0.45f) {
+                            withStyle(SpanStyle(color = textCyan)) {
+                                append(" \u258C")
+                            }
+                        }
+                    },
+                    fontFamily = ShareTechMonoFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Plays a horizontal sprite strip from `res/drawable-nodpi/`.
+ */
+@Composable
+fun CapriSpriteStrip(
+    resId: Int,
+    frameCount: Int,
+    frameDelayMs: Long,
+    modifier: Modifier = Modifier,
+    loop: Boolean = true,
+    mirror: Boolean = false
+) {
+    val sheet = ImageBitmap.imageResource(id = resId)
+    var frame by remember(resId, loop) { mutableIntStateOf(0) }
+
+    LaunchedEffect(resId, loop) {
+        frame = 0
+        if (loop) {
+            while (true) {
+                delay(frameDelayMs)
+                frame = (frame + 1) % frameCount
+            }
+        } else {
+            for (i in 0 until frameCount) {
+                frame = i
+                delay(frameDelayMs)
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            if (mirror) scaleX = -1f
+        }
+    ) {
+        val frameW = (sheet.width / frameCount).coerceAtLeast(1)
+        val frameH = sheet.height
+        drawImage(
+            image = sheet,
+            srcOffset = IntOffset(frame * frameW, 0),
+            srcSize = IntSize(frameW, frameH),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.toInt(), size.height.toInt())
+        )
+    }
+}
+
+/**
+ * Swirling & twisting ribbon arrival (`capri_sprite_form`, 9 frames) that plays
+ * once whenever a HUD or alert materializes.
+ */
+@Composable
+fun CapriSwirlRibbons(
+    triggerKey: Any,
+    modifier: Modifier = Modifier,
+    mirror: Boolean = false
+) {
+    var active by remember(triggerKey) { mutableStateOf(true) }
+    LaunchedEffect(triggerKey) {
+        active = true
+        delay(540)
+        active = false
+    }
+    if (active) {
+        CapriSpriteStrip(
+            resId = R.drawable.capri_sprite_form,
+            frameCount = 9,
+            frameDelayMs = 55L,
+            loop = false,
+            mirror = mirror,
+            modifier = modifier
+        )
+    }
+}
+
+/**
+ * Box-free floating edge alert with distinct animated sprite pose,
+ * `form.png` swirl-and-twist entrance, and `capri-desktop` CRT speech bubble.
+ */
+@Composable
+fun CapriEdgeAlertView(
+    style: CapriEventStyle,
+    message: String,
+    triggerKey: Any,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var arriving by remember(triggerKey) { mutableStateOf(true) }
+    LaunchedEffect(triggerKey) {
+        arriving = true
+        delay(200)
+        delay(560)
+        arriving = false
+    }
+
+    val sysLine = when (style) {
+        CapriEventStyle.CHARGING -> "power: plugged in"
+        CapriEventStyle.BATTERY_LOW -> "battery: low"
+        CapriEventStyle.THERMAL -> "thermal: warm"
+        CapriEventStyle.FOCUS -> "focus: 15m scroll"
+        CapriEventStyle.NONE -> "sys: ping"
+    }
+
+    val mirror = style == CapriEventStyle.BATTERY_LOW
+    val spriteW = if (style == CapriEventStyle.THERMAL) 168.dp else 112.dp
+    val spriteH = if (style == CapriEventStyle.THERMAL) 113.dp else 179.dp
+
+    val bubbleTail = when (style) {
+        CapriEventStyle.BATTERY_LOW -> BubbleTailDirection.DOWN_RIGHT
+        CapriEventStyle.THERMAL -> BubbleTailDirection.UP_RIGHT
+        else -> BubbleTailDirection.DOWN_LEFT
+    }
+
+    val bubbleAlign = when (style) {
+        CapriEventStyle.BATTERY_LOW, CapriEventStyle.THERMAL -> Alignment.End
+        else -> Alignment.Start
+    }
+
+    Column(
+        horizontalAlignment = bubbleAlign,
+        modifier = modifier
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() }
+    ) {
+        if (style != CapriEventStyle.THERMAL) {
+            CapriCrtSpeechBubble(
+                sysLine = sysLine,
+                message = message,
+                tail = bubbleTail
+            )
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(spriteW, spriteH)
+        ) {
+            when {
+                arriving && style != CapriEventStyle.THERMAL && style != CapriEventStyle.FOCUS -> {
+                    CapriSpriteStrip(
+                        resId = R.drawable.capri_sprite_arrive,
+                        frameCount = 14,
+                        frameDelayMs = 45L,
+                        loop = false,
+                        mirror = mirror,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                style == CapriEventStyle.CHARGING -> {
+                    CapriSpriteStrip(
+                        resId = R.drawable.capri_sprite_dance,
+                        frameCount = 16,
+                        frameDelayMs = 68L,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                style == CapriEventStyle.BATTERY_LOW -> {
+                    CapriSpriteStrip(
+                        resId = R.drawable.capri_sprite_glitch,
+                        frameCount = 10,
+                        frameDelayMs = 85L,
+                        mirror = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                style == CapriEventStyle.THERMAL -> {
+                    CapriSpriteStrip(
+                        resId = R.drawable.capri_sprite_laydown,
+                        frameCount = 60,
+                        frameDelayMs = 36L,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    CapriSpriteStrip(
+                        resId = R.drawable.capri_sprite_perch_glitch,
+                        frameCount = 10,
+                        frameDelayMs = 85L,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            CapriSwirlRibbons(
+                triggerKey = triggerKey,
+                mirror = mirror,
+                modifier = Modifier.size(164.dp, 148.dp)
+            )
+        }
+
+        if (style == CapriEventStyle.THERMAL) {
+            CapriCrtSpeechBubble(
+                sysLine = sysLine,
+                message = message,
+                tail = bubbleTail
+            )
         }
     }
 }

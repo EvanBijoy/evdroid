@@ -69,7 +69,7 @@ import com.opendroid.ai.data.models.LLMConfig
 import com.opendroid.ai.data.repository.ConversationRepository
 import com.opendroid.ai.data.repository.SettingsRepository
 import com.opendroid.ai.ui.components.CapriCharacterRig
-import com.opendroid.ai.ui.components.CapriEventAuraOverlay
+import com.opendroid.ai.ui.components.CapriEdgeAlertView
 import com.opendroid.ai.ui.components.CapriEventStyle
 import com.opendroid.ai.ui.components.CapriPixelBlockTransition
 import com.opendroid.ai.ui.components.CapriSpriteState
@@ -108,6 +108,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var launchMode by mutableStateOf(CapriOverlayActivity.MODE_HUD)
     private var nudgeText by mutableStateOf<String?>(null)
     private var eventStyle by mutableStateOf(CapriEventStyle.NONE)
+    private var alertTriggerKey by mutableIntStateOf(0)
     private var hudOpenedAtMs by mutableStateOf(System.currentTimeMillis())
     private var autoListenCounter by mutableIntStateOf(0)
 
@@ -133,6 +134,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 agentLoop.setAgentState(AgentState.Idle)
             }
             if (overlayView != null &&
+                eventStyle == CapriEventStyle.NONE &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             ) {
                 autoListenCounter++
@@ -156,8 +158,9 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 pendingCloseRunnable = null
                 launchMode = CapriOverlayActivity.MODE_HUD
                 eventStyle = CapriEventStyle.FOCUS
+                alertTriggerKey++
                 val nudge = intent.getStringExtra(EXTRA_NUDGE_TEXT)
-                    ?: "You've been scrolling for a bit, runner. Want to wrap up?"
+                    ?: "Fifteen minutes straight? Snap out of it."
                 nudgeText = nudge
                 if (overlayView == null) {
                     hudOpenedAtMs = System.currentTimeMillis()
@@ -167,6 +170,7 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     hudVisible = true
                 }
                 ttsEngine?.speak(nudge)
+                scheduleAlertAutoDismiss()
             }
             ACTION_SYSTEM_EVENT -> {
                 pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -174,7 +178,8 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 launchMode = CapriOverlayActivity.MODE_HUD
                 val styleName = intent.getStringExtra(EXTRA_EVENT_STYLE) ?: CapriEventStyle.NONE.name
                 eventStyle = runCatching { CapriEventStyle.valueOf(styleName) }.getOrDefault(CapriEventStyle.NONE)
-                val msg = intent.getStringExtra(EXTRA_NUDGE_TEXT) ?: "System status update, runner."
+                alertTriggerKey++
+                val msg = intent.getStringExtra(EXTRA_NUDGE_TEXT) ?: "Heads up."
                 nudgeText = msg
                 if (overlayView == null) {
                     hudOpenedAtMs = System.currentTimeMillis()
@@ -189,12 +194,14 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 }
                 sfx?.play(cue)
                 ttsEngine?.speak(msg)
+                scheduleAlertAutoDismiss()
             }
             else -> {
                 pendingCloseRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingCloseRunnable = null
                 nudgeText = null
                 eventStyle = CapriEventStyle.NONE
+                alertTriggerKey++
                 launchMode = intent?.getStringExtra(CapriOverlayActivity.EXTRA_MODE)
                     ?: CapriOverlayActivity.MODE_HUD
                 if (overlayView == null) {
@@ -268,29 +275,46 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     hudVisible = true
                 }
 
-                // Dock Capri as a compact side-edge abort companion during multi-step UI execution
-                // so the target app stays unobstructed and tapping her cancels immediately.
                 val isExecuting = agentState is AgentState.ExecutingPlan
-                LaunchedEffect(isExecuting) {
+                val isEdgeAlert = !isExecuting && eventStyle != CapriEventStyle.NONE
+                LaunchedEffect(isExecuting, eventStyle) {
                     val view = overlayView ?: return@LaunchedEffect
                     val lp = this@CapriOverlayService.layoutParams ?: return@LaunchedEffect
-                    if (isExecuting) {
-                        lp.width = WindowManager.LayoutParams.WRAP_CONTENT
-                        lp.height = WindowManager.LayoutParams.WRAP_CONTENT
-                        lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                        lp.x = (6 * density).toInt()
-                        lp.y = 0
-                        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                    } else {
-                        lp.width = WindowManager.LayoutParams.MATCH_PARENT
-                        lp.height = WindowManager.LayoutParams.WRAP_CONTENT
-                        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                        lp.x = 0
-                        lp.y = (20 * density).toInt()
-                        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                    when {
+                        isExecuting -> {
+                            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+                            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                            lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                            lp.x = (6 * density).toInt()
+                            lp.y = 0
+                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        }
+                        isEdgeAlert -> {
+                            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+                            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                            lp.x = (4 * density).toInt()
+                            lp.y = (28 * density).toInt()
+                            lp.gravity = when (eventStyle) {
+                                CapriEventStyle.CHARGING -> Gravity.BOTTOM or Gravity.START
+                                CapriEventStyle.BATTERY_LOW -> Gravity.BOTTOM or Gravity.END
+                                CapriEventStyle.THERMAL -> Gravity.TOP or Gravity.END
+                                CapriEventStyle.FOCUS -> Gravity.CENTER_VERTICAL or Gravity.START
+                                CapriEventStyle.NONE -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                            }
+                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        }
+                        else -> {
+                            lp.width = WindowManager.LayoutParams.MATCH_PARENT
+                            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                            lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                            lp.x = 0
+                            lp.y = (20 * density).toInt()
+                            lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        }
                     }
                     runCatching { windowManager?.updateViewLayout(view, lp) }
                 }
@@ -336,7 +360,14 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                         }
                     }
 
-                    if (!isExecuting) {
+                    if (isEdgeAlert && hudVisible) {
+                        CapriEdgeAlertView(
+                            style = eventStyle,
+                            message = nudgeText ?: "Heads up.",
+                            triggerKey = alertTriggerKey,
+                            onDismiss = { dismissWithAnimation() }
+                        )
+                    } else if (!isExecuting) {
                         CapriPixelBlockTransition(visible = hudVisible) {
                             Box(
                                 modifier = Modifier
@@ -350,6 +381,11 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                                     autoListenTrigger = autoListenCounter,
                                     initialStatusText = nudgeText,
                                     eventStyle = eventStyle,
+                                    swirlTriggerKey = alertTriggerKey,
+                                    onInterruptSpeech = {
+                                        ttsEngine?.stop()
+                                        agentLoop.onStopSpeakingCallback?.invoke()
+                                    },
                                     onSend = { query ->
                                         sfx?.play(CapriSfx.PRESS)
                                         setOverlayFocusable(false)
@@ -393,6 +429,15 @@ class CapriOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             runCatching { windowManager?.updateViewLayout(view, params) }
         }
+    }
+
+    private fun scheduleAlertAutoDismiss() {
+        val autoClose = Runnable {
+            pendingCloseRunnable = null
+            dismissWithAnimation()
+        }
+        pendingCloseRunnable = autoClose
+        mainHandler.postDelayed(autoClose, 6500L)
     }
 
     private fun dismissWithAnimation() {
