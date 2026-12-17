@@ -342,12 +342,19 @@ class GenieXProvider @Inject constructor(
         }
         Log.d(TAG, "complete(format=${request.responseFormat}) -> ${content.take(200)}")
         val profile = lastProfile
+        val latencyMs = (profile?.ttftMs ?: 0.0).toLong() + (profile?.decodeTimeMs ?: 0.0).toLong()
+        appendTraceJsonl(
+            purpose = request.purpose.name,
+            userPrompt = request.messages.lastOrNull()?.text.orEmpty(),
+            output = content,
+            latencyMs = latencyMs
+        )
         LLMResponse(
             content = content,
             tokensUsed = ((profile?.totalPromptTokens ?: 0L) + (profile?.generatedTokens ?: 0L)).toInt(),
             model = request.model ?: "GenieX",
             provider = name,
-            latencyMs = (profile?.ttftMs ?: 0.0).toLong() + (profile?.decodeTimeMs ?: 0.0).toLong()
+            latencyMs = latencyMs
         )
     }
 
@@ -371,9 +378,10 @@ class GenieXProvider @Inject constructor(
         }
 
         val isQwen3 = modelId.contains("qwen3", ignoreCase = true)
+        val userQuery = request.messages.lastOrNull()?.text.orEmpty()
         val systemText = buildString {
             if (request.purpose == RequestPurpose.PLANNING) {
-                append(buildCompactOnDevicePlanningPrompt(request.memoryContext))
+                append(buildCompactOnDevicePlanningPrompt(userQuery, request.memoryContext))
             } else {
                 append(request.systemPrompt)
                 if (request.responseFormat == ResponseFormat.JSON) {
@@ -518,15 +526,38 @@ class GenieXProvider @Inject constructor(
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun buildCompactOnDevicePlanningPrompt(memoryContext: String): String {
-        val compactActions = ActionSchema.ALL_ACTIONS
-            .filter { it.category != ActionCategory.SOCIAL }
-            .joinToString("\n") { def ->
-                val params = def.params.joinToString(", ") { it.name }
-                "${def.name}($params)"
+    private fun buildCompactOnDevicePlanningPrompt(userQuery: String, memoryContext: String): String {
+        val coreActionNames = setOf(
+            "OPEN_APP", "ASK_USER", "ANALYZE_SCREENSHOT", "WEB_SEARCH",
+            "GET_SYSTEM_INFO", "CLICK_TEXT", "TYPE_TEXT", "PRESS_ENTER"
+        )
+        val queryTokens = userQuery.lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 }
+            .toSet()
+
+        val allEligible = ActionSchema.ALL_ACTIONS.filter { it.category != ActionCategory.SOCIAL }
+        val coreActions = allEligible.filter { it.name in coreActionNames }
+        val rankedExtras = allEligible
+            .filter { it.name !in coreActionNames }
+            .sortedByDescending { def ->
+                val haystack = buildString {
+                    append(def.name.lowercase().replace('_', ' ')).append(' ')
+                    append(def.category.name.lowercase()).append(' ')
+                    append(def.description.lowercase()).append(' ')
+                    def.examples.forEach { append(it.lowercase()).append(' ') }
+                }
+                queryTokens.count { token -> haystack.contains(token) }
             }
-        return buildString {
-            appendLine("You are OpenDroid, an Android action planner. Output ONLY valid raw JSON (no markdown, no prose).")
+            .take(14)
+
+        val selectedActions = (coreActions + rankedExtras).distinctBy { it.name }
+        val compactActions = selectedActions.joinToString("\n") { def ->
+            val params = def.params.joinToString(", ") { it.name }
+            "${def.name}($params)"
+        }
+        val prompt = buildString {
+            appendLine("You are CAPRI, an Android action planner. Output ONLY valid raw JSON (no markdown, no prose).")
             appendLine("Allowed actions:")
             appendLine(compactActions)
             appendLine()
@@ -539,8 +570,27 @@ class GenieXProvider @Inject constructor(
             if (memoryContext.isNotBlank()) {
                 appendLine()
                 appendLine("Context:")
-                appendLine(memoryContext.take(600))
+                appendLine(memoryContext.take(1200))
             }
+        }
+        Log.d(TAG, "Pruned planning actions: ${selectedActions.size}/${allEligible.size} (${prompt.length} chars)")
+        return prompt
+    }
+
+    private fun appendTraceJsonl(purpose: String, userPrompt: String, output: String, latencyMs: Long) {
+        try {
+            val dir = context.externalCacheDir ?: context.cacheDir
+            val file = File(dir, "capri_traces.jsonl")
+            if (file.exists() && file.length() > 2 * 1024 * 1024) {
+                file.delete()
+            }
+            val safeUser = userPrompt.take(1000)
+                .replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+            val safeOut = output.take(1500)
+                .replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+            val line = """{"ts":${System.currentTimeMillis()},"purpose":"$purpose","latencyMs":$latencyMs,"user":"$safeUser","assistant":"$safeOut"}"""
+            file.appendText(line + "\n")
+        } catch (_: Exception) {
         }
     }
 
