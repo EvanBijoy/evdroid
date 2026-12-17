@@ -78,29 +78,60 @@ object MediaSessionHelper {
         )
     }
 
+    fun pause(context: Context): Boolean {
+        val controller = pickPrimaryController(context) ?: return false
+        return try {
+            controller.transportControls.pause()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun play(context: Context): Boolean {
+        val controller = pickPrimaryController(context) ?: return false
+        return try {
+            controller.transportControls.play()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun togglePlayPause(context: Context): Boolean {
         val controller = pickPrimaryController(context) ?: return false
         val isPlaying = controller.playbackState?.state == PlaybackState.STATE_PLAYING
-        if (isPlaying) controller.transportControls.pause() else controller.transportControls.play()
-        return true
+        return if (isPlaying) pause(context) else play(context)
     }
 
     fun skipNext(context: Context): Boolean {
         val controller = pickPrimaryController(context) ?: return false
-        controller.transportControls.skipToNext()
-        return true
+        return try {
+            controller.transportControls.skipToNext()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun skipPrevious(context: Context): Boolean {
         val controller = pickPrimaryController(context) ?: return false
-        controller.transportControls.skipToPrevious()
-        return true
+        return try {
+            controller.transportControls.skipToPrevious()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun seekTo(context: Context, positionMs: Long): Boolean {
         val controller = pickPrimaryController(context) ?: return false
-        controller.transportControls.seekTo(positionMs.coerceAtLeast(0L))
-        return true
+        return try {
+            controller.transportControls.seekTo(positionMs.coerceAtLeast(0L))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun playFromActiveSession(context: Context, app: String, query: String): Boolean {
@@ -111,9 +142,13 @@ object MediaSessionHelper {
         } ?: return false
         val extras = Bundle().apply {
             putString(SearchManager.QUERY, query)
-            putString(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
         }
-        target.transportControls.playFromSearch(query, extras)
-        return true
+        return try {
+            target.transportControls.playFromSearch(query, extras)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }

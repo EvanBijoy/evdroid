@@ -720,6 +720,28 @@ object AliasResolver {
         }
     }
 
+    fun resolveMediaControl(input: String): ActionHint? {
+        val lower = input.lowercase().trim()
+        return when {
+            lower.contains("next song") || lower.contains("next track") ||
+                lower.contains("skip song") || lower.contains("skip track") ||
+                lower.contains("skip to the next") || lower.contains("skip to next") ->
+                ActionHint("NEXT_TRACK", emptyMap())
+            lower.contains("previous song") || lower.contains("previous track") ||
+                lower.contains("prev song") || lower.contains("prev track") ||
+                lower.contains("last song") || lower.contains("go back a song") ->
+                ActionHint("PREV_TRACK", emptyMap())
+            lower.contains("pause music") || lower.contains("pause the music") ||
+                lower.contains("pause song") || lower.contains("pause spotify") ||
+                lower == "pause" ->
+                ActionHint("PAUSE_MUSIC", emptyMap())
+            lower.contains("resume music") || lower.contains("resume song") ||
+                lower.contains("unpause music") || lower == "resume" ->
+                ActionHint("RESUME_MUSIC", emptyMap())
+            else -> null
+        }
+    }
+
     fun extractRecallQuery(input: String): String {
         val lower = input.lowercase().trim()
         for (prefix in recallPrefixes.sortedByDescending { it.length }) {

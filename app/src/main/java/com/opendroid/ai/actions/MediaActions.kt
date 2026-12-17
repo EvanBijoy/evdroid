@@ -60,7 +60,7 @@ class MediaActions @Inject constructor(
                         val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                             setPackage("com.spotify.music")
                             putExtra(android.app.SearchManager.QUERY, query)
-                            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         if (searchIntent.resolveActivity(context.packageManager) != null && query.isNotBlank()) {
@@ -91,6 +91,15 @@ class MediaActions @Inject constructor(
                 if (playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
                     ActionResult(true, if (query.isNotEmpty()) "Playing '$query' for you!" else "Music is playing!", null)
                 } else {
+                    // Fallback: if Spotify/YTM opened a search results page, tap the first Play/track node via Accessibility
+                    val service = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                    if (service != null && query.isNotBlank()) {
+                        kotlinx.coroutines.delay(1200L)
+                        val tapped = service.clickContentDesc("Play") || service.clickContentDesc(query)
+                        if (tapped && playbackVerifier.awaitVerifiedPlayback(context, normalizedApp, query)) {
+                            return ActionResult(true, "Playing '$query'!", null)
+                        }
+                    }
                     ActionResult(false, null, "The music app opened, but playback could not be verified.")
                 }
             } catch (e: Exception) {
@@ -104,7 +113,9 @@ class MediaActions @Inject constructor(
         override val name: String = "PAUSE_MUSIC"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             return try {
-                sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                if (!MediaSessionHelper.pause(context)) {
+                    sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                }
                 ActionResult(true, "Music paused!", null)
             } catch (e: Exception) {
                 Log.e("PauseMusic", "Pause failed: ${e.localizedMessage}")
@@ -117,7 +128,9 @@ class MediaActions @Inject constructor(
         override val name: String = "RESUME_MUSIC"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             return try {
-                sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+                if (!MediaSessionHelper.play(context)) {
+                    sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+                }
                 ActionResult(true, "Music resumed!", null)
             } catch (e: Exception) {
                 Log.e("ResumeMusic", "Resume failed: ${e.localizedMessage}")
@@ -130,7 +143,9 @@ class MediaActions @Inject constructor(
         override val name: String = "NEXT_TRACK"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             return try {
-                sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_NEXT)
+                if (!MediaSessionHelper.skipNext(context)) {
+                    sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_NEXT)
+                }
                 ActionResult(true, "Skipped to the next song!", null)
             } catch (e: Exception) {
                 Log.e("NextTrack", "Skip failed: ${e.localizedMessage}")
@@ -143,7 +158,9 @@ class MediaActions @Inject constructor(
         override val name: String = "PREV_TRACK"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             return try {
-                sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                if (!MediaSessionHelper.skipPrevious(context)) {
+                    sendMediaKeyEvent(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                }
                 ActionResult(true, "Going back to the previous song!", null)
             } catch (e: Exception) {
                 Log.e("PrevTrack", "Back failed: ${e.localizedMessage}")

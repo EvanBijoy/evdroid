@@ -758,6 +758,12 @@ class AgentLoop @Inject constructor(
                     return
                 }
 
+                // 0c. Media transport control shortcut (next/prev/pause/resume)
+                AliasResolver.resolveMediaControl(query)?.let { mediaHint ->
+                    executeAliasDirect(mediaHint, query, context, sessionId)
+                    return
+                }
+
                 // 0. Check if this is a complex, multi-step query
                 //    If so, skip ALL shortcuts and let the LLM planner handle it properly
                 val complexity = intentClassifier.classifyComplexity(query)
